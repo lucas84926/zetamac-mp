@@ -1,0 +1,351 @@
+const app = document.querySelector('#app');
+let stream = null;
+let state = null;
+let roomCode = null;
+let spectator = false;
+let offset = 0;
+let notice = '';
+let settingsOpen = false;
+let lastAttemptedKey = '';
+let rejoinDismissed = false;
+let phaseRefreshInFlight = false;
+let lastPhaseRefreshAt = 0;
+let navigationId = 0;
+
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const sessionKey = code => `zetamac-mp:${code}`;
+const token = () => spectator ? null : localStorage.getItem(sessionKey(roomCode));
+const link = code => `${location.origin}${location.pathname}#room/${code}`;
+const request = async (path, data) => {
+  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Something went wrong.');
+  return result;
+};
+function flash(message) { notice = message; render(); }
+const theme = () => document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+function setTheme(next) {
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('zetamac-mp-theme', next);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'light' ? '#f4f7f2' : '#101827');
+  const button = document.querySelector('[data-action="theme"]');
+  if (button) {
+    button.textContent = next === 'light' ? '☾ Dark' : '☀ Light';
+    button.setAttribute('aria-label', `Switch to ${next === 'light' ? 'dark' : 'light'} theme`);
+  }
+  const graph = document.querySelector('[data-graph-svg]');
+  if (graph && state) graph.innerHTML = graphSvg();
+  document.querySelectorAll('.graph-legend i').forEach((icon, index) => { icon.style.background = graphColor(index); });
+}
+function header() {
+  return `<header class="topbar"><a class="brand" href="#"><span class="brand-mark">∑</span> Zetamac MP</a><div class="topbar-actions"><span class="top-note">A lot more fun together</span><button class="theme-toggle" type="button" data-action="theme" aria-label="Switch to ${theme() === 'light' ? 'dark' : 'light'} theme">${theme() === 'light' ? '☾ Dark' : '☀ Light'}</button></div></header>`;
+}
+function home() {
+  roomCode = null; state = null; spectator = false;
+  if (stream) { stream.close(); stream = null; }
+  app.innerHTML = `${header()}<main class="home-wrap"><section class="hero"><div class="eyebrow">LIVE MULTIPLAYER MATH</div><h1>Multiplayer Zetamac<br></h1><h2><em>A lot more fun together.</em></h2><p>Make a room, invite your friends, and see how far everyone gets before the clock runs out.</p><div class="hero-pills"><span>Fast rounds</span><span>Keyboard first</span><span>Play at your pace</span></div></section><div class="home-grid"><section class="panel"><div class="panel-label">01 / START A GAME</div><h2>Create a room</h2><form id="create-form"><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Alex"></label><label>Room name<input name="roomName" maxlength="40" placeholder="Friday math club"></label><div class="form-row"><label>Round length<select name="duration"><option value="60">60 seconds</option><option value="90">90 seconds</option><option value="120">120 seconds</option><option value="30">30 seconds</option></select></label><label>Player limit<select name="capacity"><option value="10">10 players</option><option value="5">5 players</option><option value="20">20 players</option><option value="30">30 players</option></select></label></div><label class="checkline"><input type="checkbox" name="public"> Show in public rooms</label><button class="button primary" type="submit">Create room <span>→</span></button></form></section><section class="panel"><div class="panel-label">02 / JOIN THE FUN</div><h2>Join a room</h2><form id="join-form"><label>Room code<input name="code" maxlength="6" required placeholder="ABC123" autocapitalize="characters" class="code-input"></label><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Sam"></label><button class="button secondary" type="submit">Join room <span>→</span></button></form><div class="public-rooms"><div class="section-title">Open to join</div><div id="public-list" class="muted">Loading rooms…</div><div class="section-title watch-title">Watch public rooms</div><div id="watch-list" class="muted">Loading rooms…</div></div></section></div><section class="about-panel" aria-labelledby="about-title"><div class="eyebrow">ABOUT ZETAMAC MP</div><h2 id="about-title">Practice math together</h2><p>Zetamac Multiplayer (inspired by <a href="https://arithmetic.zetamac.com/"><u>Zetamac</u></a> and <a href="https://github.com/kevinqsu/ranked-zetamac"><u>Ranked Zetamac</u></a>) helps students practice arithmetic with others. A host picks the topics and round length, players solve problems at their own pace, and everyone can follow the scores and progress live. Spectators can watch without joining. Rooms are temporary and no account is needed.</p></section><p class="footer-note">No account needed. Rooms disappear after everyone leaves.</p></main>${toast()}`;
+  app.insertAdjacentHTML('beforeend', '<div id="rejoin-root"></div>');
+  loadPublicRooms();
+  loadRejoin();
+}
+async function loadRejoin() {
+  if (rejoinDismissed) return;
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(key => key?.startsWith('zetamac-mp:'));
+  const saved = await Promise.all(keys.map(async key => {
+    const code = key.slice('zetamac-mp:'.length);
+    if (!/^[A-Z2-9]{6}$/.test(code)) return null;
+    try {
+      const response = await fetch(`/api/rooms/${code}?token=${encodeURIComponent(localStorage.getItem(key))}`);
+      const data = await response.json();
+      if (response.ok && data.you && data.room.status !== 'closed') return { code, name: data.room.name, status: data.room.status };
+      localStorage.removeItem(key);
+    } catch { /* Keep the session for a later retry. */ }
+    return null;
+  }));
+  const rooms = saved.filter(Boolean);
+  const root = document.querySelector('#rejoin-root');
+  if (!root || roomCode || rejoinDismissed || !rooms.length) return;
+  root.innerHTML = `<div class="modal-backdrop"><div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rejoin-title"><div class="eyebrow">WELCOME BACK</div><h2 id="rejoin-title">Rejoin a room?</h2><p>Your place is still saved in this browser.</p><div class="rejoin-list">${rooms.map(room => `<div class="rejoin-row"><span><strong>${escape(room.name)}</strong><small>${room.code} · ${room.status}</small></span><a class="button primary" href="#room/${room.code}">Rejoin →</a></div>`).join('')}</div><button class="button secondary modal-dismiss" data-action="dismiss-rejoin">Not now</button></div></div>`;
+}
+async function loadPublicRooms() {
+  try {
+    const rooms = await (await fetch('/api/rooms')).json();
+    const open = document.querySelector('#public-list');
+    const watch = document.querySelector('#watch-list');
+    if (!open || !watch) return;
+    const roomLink = (room, watching) => `<a class="public-room" href="#${watching ? 'spectate' : 'room'}/${room.code}"><span><strong>${escape(room.name)}</strong><small>${room.code} · ${room.players}/${room.capacity} players</small></span><span>${watching ? room.status === 'results' ? 'Results ↗' : 'Spectate ↗' : 'Join →'}</span></a>`;
+    const joinable = rooms.filter(room => room.status === 'lobby' && room.players < room.capacity);
+    const watching = rooms.filter(room => room.status !== 'lobby' || room.players >= room.capacity);
+    open.innerHTML = joinable.length ? joinable.map(room => roomLink(room, false)).join('') : '<span class="muted">No rooms open right now.</span>';
+    watch.innerHTML = watching.length ? watching.map(room => roomLink(room, true)).join('') : '<span class="muted">No rounds to watch right now.</span>';
+  } catch { const node = document.querySelector('#public-list'); if (node) node.textContent = 'Could not load rooms.'; }
+}
+function toast() { return notice ? `<div class="toast" role="status">${escape(notice)} <button type="button" data-action="dismiss" aria-label="Dismiss">×</button></div>` : ''; }
+function leaderboard() {
+  return `<div class="leaderboard">${state.leaderboard.map(p => `<div class="leader-row ${state.you?.id === p.id ? 'self' : ''}"><span class="rank">${String(p.rank).padStart(2, '0')}</span><span class="person"><span class="dot ${p.connected ? 'online' : ''}"></span>${escape(p.name)}${state.hostId === p.id ? '<small>HOST</small>' : ''}</span><strong>${p.score}</strong></div>`).join('')}</div>`;
+}
+function clock() {
+  const target = state?.room.status === 'ready' ? state.startsAt : state?.endsAt;
+  if (!target) return '00:00';
+  const seconds = Math.max(0, Math.ceil((target - (Date.now() - offset)) / 1000));
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+function graphSvg() {
+  const expanded = state.room.status === 'results';
+  const width = 720, height = expanded ? 330 : 210;
+  const left = 43, right = 18, top = 12, bottom = 30;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const duration = state.room.duration;
+  const now = state.room.status === 'results' ? duration : state.room.status === 'ready' ? 0 : Math.max(0, Math.min(duration, (Date.now() - offset - state.startsAt) / 1000));
+  const maxScore = Math.max(4, ...state.progress.map(player => player.points.at(-1)?.[1] ?? 0));
+  const ceiling = Math.max(4, Math.ceil(maxScore / 4) * 4);
+  const x = time => left + time / duration * plotWidth;
+  const y = score => top + (1 - score / ceiling) * plotHeight;
+  const grid = Array.from({ length: 5 }, (_, i) => {
+    const score = ceiling * i / 4;
+    const yy = y(score);
+    return `<line x1="${left}" y1="${yy}" x2="${width - right}" y2="${yy}" class="graph-grid"/><text x="${left - 8}" y="${yy + 4}" text-anchor="end" class="graph-label">${score}</text>`;
+  }).join('');
+  const ticks = [0, .25, .5, .75, 1].map(fraction => `<text x="${x(duration * fraction)}" y="${height - 7}" text-anchor="middle" class="graph-label">${Math.round(duration * fraction)}s</text>`).join('');
+  const lines = state.progress.map((player, index) => {
+    const color = graphColor(index);
+    const points = player.points || [[0, 0]];
+    let path = `M ${x(0)} ${y(0)}`;
+    for (const [time, score] of points.slice(1)) path += ` H ${x(time)} V ${y(score)}`;
+    path += ` H ${x(Math.max(now, points.at(-1)?.[0] ?? 0))}`;
+    const dots = points.slice(1).map(([time, score]) => `<circle cx="${x(time)}" cy="${y(score)}" r="${expanded ? 4 : 3}" fill="${color}"><title>${escape(player.name)}: ${score} correct at ${time.toFixed(1)}s</title></circle>`).join('');
+    return `<path d="${path}" fill="none" stroke="${color}" stroke-width="${expanded ? 3 : 2.5}" stroke-linejoin="round"/>${dots}`;
+  }).join('');
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Progress over time: seconds on the horizontal axis and problems solved on the vertical axis"><text x="${left}" y="9" class="graph-label">PROBLEMS SOLVED</text>${grid}${ticks}${lines}</svg>`;
+}
+function graphColor(index) {
+  return `hsl(${Math.round((index * 137.5 + 84) % 360)} ${theme() === 'light' ? '68% 35%' : '82% 67%'})`;
+}
+function graphCard() {
+  const expanded = state.room.status === 'results';
+  return `<section class="graph-card ${expanded ? 'expanded' : ''}"><div class="graph-heading"><div><span class="eyebrow">${expanded ? 'ROUND RECAP' : 'LIVE PROGRESS'}</span><h3>Problems solved over time</h3></div><span>TIME →</span></div><div class="graph-scroll"><div data-graph-svg>${graphSvg()}</div></div><div class="graph-legend">${state.progress.map((player, index) => `<span><i style="background:${graphColor(index)}"></i>${escape(player.name)}</span>`).join('')}</div></section>`;
+}
+function resultSummary() {
+  const summary = state.summary;
+  const winners = summary?.winners ?? [];
+  const score = summary?.bestScore ?? 0;
+  const title = !winners.length ? 'No winner this round' : winners.length === 1
+    ? `${escape(winners[0].name)} wins · ${score} ${score === 1 ? 'point' : 'points'}`
+    : `${winners.length > 2 ? `${winners.length}-way` : escape(winners.map(item => item.name).join(' & '))} tie · ${score} points each`;
+  const pace = value => value === null || value === undefined ? '—' : `${value.toFixed(1)}s`;
+  const stats = [
+    ['Average score', (summary?.averageScore ?? 0).toFixed(1)],
+    ['Total correct', summary?.totalCorrect ?? 0],
+    ['Round average pace', pace(summary?.averageSecondsPerCorrect)],
+  ];
+  if (state.you) stats.push(['Your average pace', pace(summary?.yourAverageSecondsPerCorrect)]);
+  const tiedNames = winners.length > 2 ? `<p class="result-tie">${escape(winners.map(item => item.name).join(', '))}</p>` : '';
+  return `<div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}<div class="result-stats">${stats.map(([label, value]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('')}</div><p class="result-note">Pace = time through the last correct answer ÷ correct answers.</p>`;
+}
+const arithmeticOptions = ['addition', 'subtraction', 'multiplication', 'division'];
+const trigOptions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot'];
+function difficultyControl(subject, selected) {
+  return `<div class="difficulty-control" role="group" aria-label="${subject} difficulty">${['easy', 'medium', 'hard'].map(level => `<label><input type="radio" name="${subject}-difficulty" value="${level}" ${selected === level ? 'checked' : ''}><span>${level}</span></label>`).join('')}</div>`;
+}
+function settingsPanel(room) {
+  const settings = state.settings;
+  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose the questions for the next round. Players can mix arithmetic and trig.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${[30, 60, 90, 120].map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${value} seconds</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div><div class="topic-list">${arithmeticOptions.map(value => `<label class="topic-option"><input type="checkbox" name="arithmetic" value="${value}" ${settings.arithmetic.operations.includes(value) ? 'checked' : ''}><span>${value[0].toUpperCase() + value.slice(1)}</span></label>`).join('')}</div></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">EXTENSIONS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div><div class="topic-list">${trigOptions.map(value => `<label class="topic-option"><input type="checkbox" name="trig" value="${value}" ${settings.trig.functions.includes(value) ? 'checked' : ''}><span>${value}</span></label>`).join('')}</div><p class="settings-note">Common unit-circle angles. Undefined values are skipped. Inverse trig is planned for a later round.</p></div><div class="settings-actions"><button class="button secondary" type="submit">Save settings</button><button class="button primary" type="submit" data-action="save-start">Save & start round →</button></div></form></section>`;
+}
+function render() {
+  if (!roomCode || !state) return home();
+  const previousSettings = document.querySelector('#settings-form');
+  const draftSettings = previousSettings ? new FormData(previousSettings) : null;
+  const oldInput = document.querySelector('#answer');
+  const oldValue = oldInput?.value ?? '';
+  const oldIndex = oldInput?.dataset.index;
+  const focused = document.activeElement === oldInput;
+  const room = state.room;
+  const isHost = state.you?.id === state.hostId;
+  const isReady = room.status === 'ready';
+  const isPlaying = room.status === 'playing';
+  const isResults = room.status === 'results';
+  const awaitingResults = isPlaying && Date.now() - offset >= state.endsAt;
+  const showJoin = !state.you && !spectator && room.status === 'lobby' && room.players < room.capacity;
+  const banner = `<div class="room-kicker"><span class="live-dot"></span> ${room.status === 'closed' ? 'ROOM ENDED' : isReady ? 'ROUND STARTING' : isPlaying ? 'ROUND IN PROGRESS' : isResults ? 'ROUND COMPLETE' : 'WAITING ROOM'} <span class="divider">/</span> ${escape(room.code)}</div>`;
+  let main;
+  if (isHost && settingsOpen && (room.status === 'lobby' || isResults)) {
+    main = settingsPanel(room);
+  } else if (showJoin) {
+    main = `<section class="panel join-card"><div class="panel-label">JOIN THIS ROOM</div><h2>${escape(room.name)}</h2><p>${room.players} of ${room.capacity} players are here.</p><form id="join-form"><input type="hidden" name="code" value="${room.code}"><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" autofocus placeholder="Your name"></label><button class="button primary">Join room →</button></form></section>`;
+  } else if (!state.you && !spectator) {
+    main = `<section class="panel join-card"><h2>Room is underway</h2><p>Players can join before the round begins. You can watch this one live.</p><a class="button primary" href="#spectate/${room.code}">Watch round →</a></section>`;
+  } else if (awaitingResults) {
+    main = `<section class="play-card results-card sync-card"><div class="eyebrow">TIME’S UP</div><h2>Finalizing results…</h2><p>Scores are syncing with the server.</p></section>`;
+  } else if ((isReady || isPlaying) && state.you) {
+    main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question">${isReady ? '? + ?' : escape(state.question.text)} <span>= ?</span></div><form id="answer-form"><input id="answer" data-index="${isReady ? 'ready' : state.question.index}" name="answer" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Answer" placeholder="${isReady ? 'Get ready…' : 'Type your answer'}" ${isReady ? 'disabled' : 'autofocus'}><button class="button primary" type="submit" ${isReady ? 'disabled' : ''}>Enter ↵</button></form><p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, or -sqrt(3). pi and parentheses also work.' : 'Auto-checks as you type. Enter also works.'}</p></section>`;
+  } else if (isReady || isPlaying) {
+    main = `<section class="play-card spectator-card"><div class="eyebrow">${isReady ? 'GET READY' : 'SPECTATOR VIEW'}</div><h2>${isReady ? 'The round starts soon.' : "Game is live."}</h2><p>Everyone answers the same questions at their own pace.</p><div class="big-clock" data-clock>${clock()}</div></section>`;
+  } else if (isResults) {
+    main = `<section class="play-card results-card">${resultSummary()}${isHost ? '<div class="results-actions"><button class="button primary" data-action="start">Play another round →</button><button class="button secondary" data-action="settings">Edit settings</button></div>' : state.you ? '<p class="hint">Waiting for the host to start another round.</p>' : ''}</section>`;
+  } else {
+    main = `<section class="play-card lobby-card"><div class="eyebrow">GET READY</div><h2>${spectator ? 'Watching the room.' : 'Your room is ready.'}</h2><p>${spectator ? 'The leaderboard will appear here when the round starts.' : 'Share the code with friends. Everyone starts together.'}</p><div class="share-code">${escape(room.code)}</div><div class="lobby-actions"><button class="button secondary" data-action="copy">Copy invite link</button>${isHost ? '<button class="button secondary" data-action="settings">Edit settings</button><button class="button primary" data-action="start">Start round →</button>' : ''}</div>${!isHost && !spectator ? '<p class="hint">Waiting for the host to start the round.</p>' : ''}</section>`;
+  }
+  if (room.status === 'closed') main = `<section class="play-card results-card"><div class="eyebrow">ROOM ENDED</div><h2>Thanks for playing.</h2><p>${escape(state.closeReason || 'This room has ended.')}</p><a class="button primary" href="#">Back to home →</a></section>`;
+  const roomActions = room.status === 'closed' ? '<a href="#">← Back to home</a>' : spectator || !state.you ? '<button class="room-action" data-action="leave-view">← Leave view</button>' : `<div class="room-actions"><button class="room-action" data-action="leave">← Leave room</button>${isHost ? '<button class="room-action danger-text" data-action="close">End room</button>' : ''}</div>`;
+  app.innerHTML = `${header()}<main class="room-wrap"><div class="room-heading"><div>${banner}<h1>${escape(room.name)}</h1><p>${room.players} / ${room.capacity} players · ${room.duration} second rounds</p></div><div class="timer-box"><small>${isReady ? 'STARTING IN' : isPlaying ? 'TIME LEFT' : isResults ? 'ROUND OVER' : 'READY WHEN YOU ARE'}</small><strong data-clock>${isReady || isPlaying ? clock() : isResults ? '00:00' : `${room.duration}s`}</strong></div></div><div class="room-toolbar">${roomActions}</div><div class="game-grid">${main}<aside class="side-card"><div class="side-heading"><span>${isResults ? 'FINAL STANDINGS' : 'LIVE LEADERBOARD'}</span><b>${room.players} PLAYERS</b></div>${leaderboard()}${spectator ? '' : `<a class="spectator-link" href="#spectate/${room.code}">Open spectator view ↗</a>`}</aside></div>${isReady || isPlaying || isResults ? graphCard() : ''}<div class="room-bottom"><span>Room code ${room.code}</span></div></main>${toast()}`;
+  if (draftSettings) {
+    const form = document.querySelector('#settings-form');
+    if (form) for (const control of form.elements) {
+      if (!control.name) continue;
+      if (control.type === 'checkbox' || control.type === 'radio') control.checked = draftSettings.getAll(control.name).includes(control.value);
+      else if ([...control.options ?? []].length && ![...control.options].some(option => option.value === draftSettings.get(control.name))) continue;
+      else if (draftSettings.has(control.name)) control.value = draftSettings.get(control.name);
+    }
+  }
+  const input = document.querySelector('#answer');
+  if (input) {
+    if (oldIndex === input.dataset.index) input.value = oldValue;
+    if (!input.disabled && (focused || !oldInput || oldInput.disabled || oldIndex !== input.dataset.index)) input.focus();
+  }
+}
+function connect() {
+  if (stream) stream.close();
+  const query = token() ? `?token=${encodeURIComponent(token())}` : '';
+  const connection = new EventSource(`/api/rooms/${roomCode}/events${query}`);
+  stream = connection;
+  connection.onmessage = event => {
+    if (stream !== connection) return;
+    const incoming = JSON.parse(event.data);
+    if (incoming.type === 'removed') {
+      connection.close();
+      localStorage.removeItem(sessionKey(roomCode));
+      location.hash = '';
+      return;
+    }
+    state = incoming;
+    offset = Date.now() - state.serverTime;
+    if (state.room.status === 'closed') { connection.close(); localStorage.removeItem(sessionKey(roomCode)); }
+    render();
+  };
+  connection.onerror = () => { if (stream === connection && state) flash('Connection interrupted. Reconnecting…'); };
+}
+async function refreshPhase() {
+  if (phaseRefreshInFlight || Date.now() - lastPhaseRefreshAt < 500 || !roomCode) return;
+  phaseRefreshInFlight = true;
+  lastPhaseRefreshAt = Date.now();
+  const code = roomCode;
+  const roundId = state.roundId;
+  const savedToken = token();
+  try {
+    const query = savedToken ? `?token=${encodeURIComponent(savedToken)}` : '';
+    const response = await fetch(`/api/rooms/${code}${query}`);
+    if (!response.ok) return;
+    const fresh = await response.json();
+    if (roomCode !== code || state?.roundId !== roundId || state?.room.status === 'closed') return;
+    state = fresh;
+    offset = Date.now() - state.serverTime;
+    render();
+  } catch { /* The live connection or a later refresh can deliver the result. */ }
+  finally { phaseRefreshInFlight = false; }
+}
+async function navigate() {
+  const navigation = ++navigationId;
+  if (stream) { stream.close(); stream = null; }
+  state = null; notice = '';
+  const match = location.hash.match(/^#(room|spectate)\/([A-Za-z2-9]{6})$/);
+  if (!match) return home();
+  roomCode = match[2].toUpperCase(); spectator = match[1] === 'spectate';
+  app.innerHTML = `${header()}<main class="loading">Opening room…</main>`;
+  try {
+    const response = await fetch(`/api/rooms/${roomCode}${token() ? `?token=${encodeURIComponent(token())}` : ''}`);
+    const data = await response.json();
+    if (navigation !== navigationId) return;
+    if (!response.ok) throw new Error(data.error);
+    state = data; offset = Date.now() - state.serverTime; if (state.room.status === 'closed') localStorage.removeItem(sessionKey(roomCode)); settingsOpen = Boolean(state.you?.id === state.hostId && state.room.status === 'lobby'); render(); if (state.room.status !== 'closed') connect();
+  } catch (error) { if (navigation === navigationId) app.innerHTML = `${header()}<main class="loading"><h2>${escape(error.message)}</h2><a href="#">← Back to home</a></main>`; }
+}
+document.addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.target;
+  try {
+    if (form.id === 'create-form') {
+      const fields = new FormData(form);
+      const data = await request('/api/rooms', { name: fields.get('name'), roomName: fields.get('roomName'), duration: Number(fields.get('duration')), capacity: Number(fields.get('capacity')), public: fields.has('public') });
+      localStorage.setItem(sessionKey(data.code), data.token); location.hash = `room/${data.code}`;
+    } else if (form.id === 'join-form') {
+      const fields = new FormData(form);
+      const code = String(fields.get('code')).trim().toUpperCase();
+      if (!/^[A-Z2-9]{6}$/.test(code)) throw new Error('Enter a valid six-character room code.');
+      const data = await request(`/api/rooms/${code}/join`, { name: fields.get('name') });
+      localStorage.setItem(sessionKey(code), data.token);
+      if (location.hash === `#room/${code}`) navigate(); else location.hash = `room/${code}`;
+    } else if (form.id === 'settings-form') {
+      const fields = new FormData(form);
+      const settings = {
+        arithmetic: { operations: fields.getAll('arithmetic'), difficulty: fields.get('arithmetic-difficulty') },
+        trig: { functions: fields.getAll('trig'), difficulty: fields.get('trig-difficulty') },
+      };
+      await request(`/api/rooms/${roomCode}/settings`, { token: token(), name: fields.get('roomName'), duration: Number(fields.get('duration')), capacity: Number(fields.get('capacity')), public: fields.has('public'), settings });
+      settingsOpen = false;
+      if (event.submitter?.dataset.action === 'save-start') await request(`/api/rooms/${roomCode}/start`, { token: token() });
+      else flash('Settings saved.');
+    } else if (form.id === 'answer-form') {
+      await checkAnswer();
+    }
+  } catch (error) { flash(error.message); }
+});
+async function checkAnswer() {
+  const input = document.querySelector('#answer');
+  if (!input || state?.room.status !== 'playing' || !state.question) return;
+  const answer = input.value.trim();
+  if (!answer) return;
+  const index = state.question.index, roundId = state.roundId;
+  const key = `${roundId}:${index}:${answer}`;
+  if (key === lastAttemptedKey) return;
+  lastAttemptedKey = key;
+  try {
+    const result = await request(`/api/rooms/${roomCode}/answer`, { token: token(), answer, index, roundId });
+    if (result.correct) {
+      const current = document.querySelector('#answer');
+      if (current?.dataset.index === String(index)) current.value = '';
+    }
+  } catch (error) {
+    if (lastAttemptedKey === key) lastAttemptedKey = '';
+    if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
+  }
+}
+document.addEventListener('input', event => { if (event.target.id === 'answer') checkAnswer(); });
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-action]'); if (!button) return;
+  const action = button.dataset.action;
+  if (action === 'dismiss') { notice = ''; render(); }
+  if (action === 'theme') setTheme(theme() === 'dark' ? 'light' : 'dark');
+  if (action === 'dismiss-rejoin') { rejoinDismissed = true; document.querySelector('#rejoin-root')?.replaceChildren(); }
+  if (action === 'copy') { try { await navigator.clipboard.writeText(link(roomCode)); flash('Invite link copied.'); } catch { flash(link(roomCode)); } }
+  if (action === 'settings') { settingsOpen = true; render(); }
+  if (action === 'start') { try { await request(`/api/rooms/${roomCode}/start`, { token: token() }); } catch (error) { flash(error.message); } }
+  if (action === 'leave-view') { if (window.confirm('Leave the spectator view?')) location.hash = ''; }
+  if (action === 'leave' && window.confirm('Leave this room? Your place and score will be removed.')) {
+    const leavingCode = roomCode;
+    try { await request(`/api/rooms/${leavingCode}/leave`, { token: token() }); localStorage.removeItem(sessionKey(leavingCode)); location.hash = ''; }
+    catch (error) { flash(error.message); }
+  }
+  if (action === 'close' && window.confirm('End this room for everyone, including the current round?')) {
+    try { await request(`/api/rooms/${roomCode}/close`, { token: token() }); }
+    catch (error) { flash(error.message); }
+  }
+});
+let lastGraphSecond = -1;
+setInterval(() => {
+  if (state?.room.status !== 'playing' && state?.room.status !== 'ready') return;
+  document.querySelectorAll('[data-clock]').forEach(node => { node.textContent = clock(); });
+  const phaseEnd = state.room.status === 'ready' ? state.startsAt : state.endsAt;
+  if (Date.now() - offset >= phaseEnd) {
+    if (state.room.status === 'playing' && !document.querySelector('.sync-card')) render();
+    refreshPhase();
+  }
+  const second = Math.floor((Date.now() - offset - state.startsAt) / 1000);
+  if (second !== lastGraphSecond) {
+    lastGraphSecond = second;
+    const graph = document.querySelector('[data-graph-svg]');
+    if (graph) graph.innerHTML = graphSvg();
+  }
+}, 250);
+setInterval(() => { if (!roomCode) loadPublicRooms(); }, 5000);
+window.addEventListener('hashchange', navigate);
+navigate();

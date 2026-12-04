@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
+process.env.HOST_RECONNECT_GRACE_MS = '120';
+const { route, sweepRooms } = await import('../server.js');
+
+async function call(method, path, data) {
+  const req = Readable.from(data === undefined ? [] : [JSON.stringify(data)]);
+  req.method = method;
+  req.url = path;
+  const chunks = [];
+  const res = {
+    status: null,
+    writeHead(status) { this.status = status; },
+    write(chunk) { chunks.push(String(chunk)); },
+    end(chunk = '') { chunks.push(String(chunk)); },
+  };
+  await route(req, res);
+  return { status: res.status, value: JSON.parse(chunks.join('')) };
+}
+async function post(path, data, expected = 200) {
+  const result = await call('POST', path, data);
+  assert.equal(result.status, expected, JSON.stringify(result.value));
+  return result.value;
+}
+async function get(path) {
+  const result = await call('GET', path);
+  assert.equal(result.status, 200);
+  return result.value;
+}
+function solve(text) {
+  const [left, sign, right] = text.split(' ');
+  const a = Number(left), b = Number(right);
+  return sign === '+' ? a + b : sign === '−' ? a - b : sign === '×' ? a * b : a / b;
+}
+
+async function events(path) {
+  const req = Readable.from([]);
+  req.method = 'GET';
+  req.url = path;
+  const res = new EventEmitter();
+  res.messages = [];
+  res.writeHead = status => { res.status = status; };
+  res.write = value => { res.messages.push(String(value)); };
+  await route(req, res);
+  assert.equal(res.status, 200);
+  return res;
+}
+
+test('two players share questions and advance independently', async () => {
+  const host = await post('/api/rooms', { name: 'Alex', roomName: 'Practice', capacity: 10, duration: 30, public: true }, 201);
+  const path = `/api/rooms/${host.code}`;
+  const guest = await post(`${path}/join`, { name: 'Sam' }, 201);
+  assert.equal((await get('/api/rooms')).some(r => r.code === host.code), true);
+  await post(`${path}/start`, { token: guest.token }, 403);
+  await post(`${path}/start`, { token: host.token });
+  const ready = await get(`${path}?token=${host.token}`);
+  assert.equal(ready.room.status, 'ready');
+  assert.equal(ready.question, null);
+  assert.equal(ready.endsAt - ready.startsAt, 30000);
+  assert.deepEqual(ready.progress[0].points, [[0, 0]]);
+  await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, answer: '1' }, 409);
+  assert.equal((await get('/api/rooms')).find(r => r.code === host.code).status, 'ready');
+  await new Promise(resolve => setTimeout(resolve, 5100));
+  const a = await get(`${path}?token=${host.token}`);
+  const b = await get(`${path}?token=${guest.token}`);
+  assert.equal(a.question.text, b.question.text);
+  assert.equal(a.room.status, 'playing');
+  assert.equal((await get(path)).question, null);
+  await post(`${path}/join`, { name: 'Late' }, 409);
+  const wrong = String(solve(a.question.text) + 1);
+  assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, answer: wrong }), { correct: false });
+  assert.equal((await get(`${path}?token=${host.token}`)).question.index, 0);
+  assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, answer: String(solve(a.question.text)) }), { correct: true });
+  const advanced = await get(`${path}?token=${host.token}`);
+  assert.equal(advanced.you.score, 1);
+  assert.equal(advanced.question.index, 1);
+  assert.equal((await get(`${path}?token=${guest.token}`)).question.index, 0);
+  assert.equal(advanced.leaderboard[0].name, 'Alex');
+  assert.equal(advanced.progress[0].points.length, 2);
+  assert.equal(advanced.progress[0].points[1][1], 1);
+  assert.ok(advanced.progress[0].points[1][0] >= 0 && advanced.progress[0].points[1][0] <= 30);
+  assert.deepEqual(advanced.progress[1].points, [[0, 0]]);
+  assert.equal((await get('/api/rooms')).find(r => r.code === host.code).status, 'playing');
+  await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, answer: String(solve(a.question.text)) }, 409);
+  await post(`${path}/start`, { token: host.token }, 409);
+  sweepRooms(Date.now() + 31_000);
+  const finished = await get(`${path}?token=${host.token}`);
+  assert.equal(finished.room.status, 'results');
+  assert.equal(finished.question, null);
+  assert.deepEqual(finished.summary.winners.map(player => player.name), ['Alex']);
+  assert.equal(finished.summary.bestScore, 1);
+  assert.equal(finished.summary.averageScore, 0.5);
+  assert.equal(finished.summary.totalCorrect, 1);
+  assert.ok(finished.summary.yourAverageSecondsPerCorrect >= 0);
+  assert.equal((await get(path)).summary.yourAverageSecondsPerCorrect, null);
+});
+
+test('a reconnecting room read settles an overdue round before returning a question', async () => {
+  const player = await post('/api/rooms', { name: 'Morgan', capacity: 2, duration: 30 }, 201);
+  const path = `/api/rooms/${player.code}`;
+  await post(`${path}/start`, { token: player.token });
+  const realNow = Date.now;
+  let result;
+  try {
+    const afterDeadline = realNow() + 36_000;
+    Date.now = () => afterDeadline;
+    result = await get(`${path}?token=${player.token}`);
+  } finally { Date.now = realNow; }
+  assert.equal(result.room.status, 'results');
+  assert.equal(result.question, null);
+  assert.equal(result.summary.averageScore, 0);
+  assert.deepEqual(result.summary.winners, []);
+});
+
+test('host keeps control through a reload, then transfers after the grace period', async () => {
+  const host = await post('/api/rooms', { name: 'Mia', capacity: 2, duration: 30 }, 201);
+  const path = `/api/rooms/${host.code}`;
+  const guest = await post(`${path}/join`, { name: 'Noah' }, 201);
+  const hostStream = await events(`${path}/events?token=${host.token}`);
+  const guestStream = await events(`${path}/events?token=${guest.token}`);
+  const spectatorStream = await events(`${path}/events`);
+  let reconnectedHost = null;
+  try {
+    await post(`${path}/start`, { token: host.token });
+    assert.match(hostStream.messages.join(''), /"status":"ready"/);
+    assert.match(guestStream.messages.join(''), /"startsAt":\d+/);
+    assert.match(spectatorStream.messages.join(''), /"question":null/);
+    hostStream.emit('close');
+    const duringGrace = await get(`${path}?token=${host.token}`);
+    assert.equal(duringGrace.hostId, duringGrace.you.id);
+    reconnectedHost = await events(`${path}/events?token=${host.token}`);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const afterReconnect = await get(`${path}?token=${host.token}`);
+    assert.equal(afterReconnect.hostId, afterReconnect.you.id);
+    reconnectedHost.emit('close');
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const room = await get(`${path}?token=${guest.token}`);
+    assert.equal(room.hostId, room.you.id);
+  } finally {
+    hostStream.emit('close'); reconnectedHost?.emit('close'); guestStream.emit('close'); spectatorStream.emit('close');
+  }
+});
+
+test('host can configure topics and end a room', async () => {
+  const host = await post('/api/rooms', { name: 'Taylor', capacity: 5, duration: 30, public: true }, 201);
+  const path = `/api/rooms/${host.code}`;
+  const guest = await post(`${path}/join`, { name: 'Jordan' }, 201);
+  const payload = {
+    token: host.token, name: 'Trig practice', capacity: 5, duration: 60, public: true,
+    settings: { arithmetic: { operations: [], difficulty: 'medium' }, trig: { functions: ['sin', 'cos'], difficulty: 'easy' } },
+  };
+  await post(`${path}/settings`, { ...payload, token: guest.token }, 403);
+  await post(`${path}/settings`, { ...payload, settings: { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } } }, 400);
+  await post(`${path}/settings`, payload);
+  const configured = await get(`${path}?token=${host.token}`);
+  assert.equal(configured.room.name, 'Trig practice');
+  assert.equal(configured.room.duration, 60);
+  assert.deepEqual(configured.settings.trig.functions, ['sin', 'cos']);
+  await post(`${path}/start`, { token: host.token });
+  await post(`${path}/settings`, payload, 409);
+  await post(`${path}/close`, { token: guest.token }, 403);
+  await post(`${path}/close`, { token: host.token });
+  assert.equal((await get(path)).room.status, 'closed');
+  assert.equal((await get('/api/rooms')).some(room => room.code === host.code), false);
+
+  const second = await post('/api/rooms', { name: 'Lee', capacity: 2, duration: 30, public: true }, 201);
+  const secondPath = `/api/rooms/${second.code}`;
+  const secondGuest = await post(`${secondPath}/join`, { name: 'Pat' }, 201);
+  const leavingStream = await events(`${secondPath}/events?token=${second.token}`);
+  await post(`${secondPath}/leave`, { token: second.token });
+  assert.match(leavingStream.messages.join(''), /"type":"removed"/);
+  leavingStream.emit('close');
+  const afterHostLeaves = await get(`${secondPath}?token=${secondGuest.token}`);
+  assert.equal(afterHostLeaves.hostId, afterHostLeaves.you.id);
+  await post(`${secondPath}/leave`, { token: secondGuest.token });
+  assert.equal((await get(`/api/rooms/${second.code}`)).room.status, 'closed');
+  assert.equal((await get('/api/rooms')).some(room => room.code === second.code), false);
+});
+
+test('idle and empty rooms expire even with spectator or player connections', async () => {
+  const idle = await post('/api/rooms', { name: 'Idle host', capacity: 2, duration: 30, public: true }, 201);
+  const idlePath = `/api/rooms/${idle.code}`;
+  const playerStream = await events(`${idlePath}/events?token=${idle.token}`);
+  try {
+    sweepRooms(Date.now() + 15 * 60_000 + 1);
+    assert.equal((await get(idlePath)).room.status, 'closed');
+  } finally { playerStream.emit('close'); }
+
+  const empty = await post('/api/rooms', { name: 'Gone host', capacity: 2, duration: 30 }, 201);
+  const emptyPath = `/api/rooms/${empty.code}`;
+  const spectatorStream = await events(`${emptyPath}/events`);
+  try {
+    sweepRooms(Date.now() + 2 * 60_000 + 1);
+    assert.equal((await get(emptyPath)).room.status, 'closed');
+  } finally { spectatorStream.emit('close'); }
+});

@@ -1,24 +1,30 @@
 import { randomInt } from 'node:crypto';
 
 export const arithmeticOperations = ['addition', 'subtraction', 'multiplication', 'division'];
-export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot'];
+export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan'];
+export const integrationTypes = ['constant', 'linear', 'quadratic', 'substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig'];
 export const difficulties = ['easy', 'medium', 'hard'];
 export const defaultSettings = {
   arithmetic: { operations: [...arithmeticOperations], difficulty: 'medium' },
-  trig: { functions: [], difficulty: 'easy' },
+  trig: { functions: [], difficulty: 'easy', format: 'mcq', unit: 'radians' },
+  integration: { types: [], difficulty: 'easy' },
 };
 
 export function normalizeSettings(value) {
   if (!value || typeof value !== 'object') return null;
   const arithmetic = value.arithmetic;
   const trig = value.trig;
-  if (!arithmetic || !trig || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions)) return null;
-  if (!difficulties.includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty)) return null;
+  const integration = value.integration ?? { types: [], difficulty: 'easy' };
+  if (!arithmetic || !trig || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(integration.types)) return null;
+  if (!difficulties.includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(integration.difficulty)) return null;
+  const format = trig.format ?? 'frq', unit = trig.unit ?? 'radians';
+  if (!['frq', 'mcq'].includes(format) || !['radians', 'degrees'].includes(unit)) return null;
   const operations = [...new Set(arithmetic.operations)];
   const functions = [...new Set(trig.functions)];
-  if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item))) return null;
-  if (!operations.length && !functions.length) return null;
-  return { arithmetic: { operations, difficulty: arithmetic.difficulty }, trig: { functions, difficulty: trig.difficulty } };
+  const types = [...new Set(integration.types)];
+  if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || types.some(item => !integrationTypes.includes(item))) return null;
+  if (!operations.length && !functions.length && !types.length) return null;
+  return { arithmetic: { operations, difficulty: arithmetic.difficulty }, trig: { functions, difficulty: trig.difficulty, format, unit }, integration: { types, difficulty: integration.difficulty } };
 }
 
 const ranges = {
@@ -54,36 +60,136 @@ const angles = {
   hard: [['−π/6', -1 / 6], ['−π/4', -1 / 4], ['−π/3', -1 / 3], ['−π/2', -1 / 2], ['−2π/3', -2 / 3], ['−3π/4', -3 / 4], ['−5π/6', -5 / 6], ['−π', -1], ['13π/6', 13 / 6], ['9π/4', 9 / 4], ['7π/3', 7 / 3], ['5π/2', 5 / 2], ['8π/3', 8 / 3], ['11π/4', 11 / 4], ['17π/6', 17 / 6]],
 };
 
-function trigQuestion(fn, difficulty) {
-  const pool = difficulty === 'hard' ? [...angles.medium, ...angles.hard] : angles[difficulty];
+const trigValues = [
+  ['0', 0], ['1/2', .5], ['√2/2', Math.SQRT1_2], ['√3/2', Math.sqrt(3) / 2],
+  ['1', 1], ['√3/3', 1 / Math.sqrt(3)], ['√3', Math.sqrt(3)], ['√2', Math.SQRT2],
+  ['2', 2], ['2√3/3', 2 / Math.sqrt(3)],
+].flatMap(([label, value]) => value === 0 ? [[label, value]] : [[label, value], [`−${label}`, -value]]);
+const close = (a, b) => Math.abs(a - b) < 1e-8;
+const valueLabel = value => trigValues.find(([, candidate]) => close(candidate, value))?.[0];
+const angleLabel = (label, multiple, unit) => unit === 'degrees' ? `${Math.round(multiple * 180)}°` : label;
+function trigValue(fn, multiple) {
+  const sine = Math.sin(multiple * Math.PI), cosine = Math.cos(multiple * Math.PI);
+  const denominator = fn === 'tan' || fn === 'sec' ? cosine : fn === 'cot' || fn === 'csc' ? sine : 1;
+  if (Math.abs(denominator) < 1e-9) return null;
+  const value = fn === 'sin' || fn === 'csc' ? sine : fn === 'cos' || fn === 'sec' ? cosine : sine / cosine;
+  return fn === 'sec' || fn === 'csc' ? 1 / value : fn === 'cot' ? cosine / sine : Math.abs(value) < 1e-9 ? 0 : value;
+}
+function shuffle(items) {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+function trigQuestion(fn, difficulty, format = 'frq', unit = 'radians') {
+  const inverse = fn.startsWith('a');
+  const base = inverse ? fn.slice(1) : fn;
+  const pool = difficulty === 'easy' ? angles.easy : difficulty === 'medium' ? angles.medium : [...angles.medium, ...angles.hard];
   const candidates = pool.map(([label, multiple]) => {
-    const radians = multiple * Math.PI;
-    const sine = Math.sin(radians), cosine = Math.cos(radians);
-    const denominator = fn === 'tan' || fn === 'sec' ? cosine : fn === 'cot' || fn === 'csc' ? sine : 1;
-    if (Math.abs(denominator) < 1e-9) return null;
-    const value = fn === 'sin' ? sine : fn === 'cos' ? cosine : fn === 'tan' ? sine / cosine : fn === 'sec' ? 1 / cosine : fn === 'csc' ? 1 / sine : cosine / sine;
-    return { text: `${fn}(${label})`, answer: Math.abs(value) < 1e-9 ? 0 : value, topic: 'trig' };
+    if (inverse && (base === 'sin' && Math.abs(multiple) > .5 || base === 'cos' && (multiple < 0 || multiple > 1) || base === 'tan' && Math.abs(multiple) >= .5)) return null;
+    const value = trigValue(base, multiple);
+    if (value === null) return null;
+    const displayedAngle = angleLabel(label, multiple, unit);
+    const input = inverse ? valueLabel(value) : displayedAngle;
+    if (!input) return null;
+    const answer = inverse ? unit === 'degrees' ? Math.round(multiple * 180) : multiple * Math.PI : value;
+    return { text: `${fn}(${input})`, math: { fn, angle: input }, answer, answerLabel: inverse ? displayedAngle : valueLabel(value), topic: 'trig' };
   }).filter(Boolean);
-  return candidates[randomInt(candidates.length)];
+  const question = { ...candidates[randomInt(candidates.length)] };
+  if (format === 'mcq') {
+    const alternatives = inverse
+      ? candidates.map(item => [item.answerLabel, item.answer])
+      : trigValues.filter(([, value]) => base === 'sin' || base === 'cos' ? Math.abs(value) <= 1 : base === 'sec' || base === 'csc' ? Math.abs(value) >= 1 : true);
+    const unique = alternatives.filter(([label, value]) => label !== question.answerLabel && !close(value, question.answer));
+    const choices = shuffle([[question.answerLabel, question.answer], ...shuffle(unique).slice(0, 3)]);
+    question.choices = choices.map(([label]) => label);
+    question.choiceIndex = choices.findIndex(([, value]) => close(value, question.answer));
+  }
+  return question;
+}
+
+function integrationQuestion(type, difficulty) {
+  if (!['constant', 'linear', 'quadratic'].includes(type)) return advancedIntegrationQuestion(type);
+  let question;
+  do {
+    const maxUpper = difficulty === 'easy' ? 3 : difficulty === 'medium' ? 4 : 5;
+    const lower = difficulty === 'easy' ? 0 : randomInt(difficulty === 'medium' ? 2 : 4);
+    const upper = randomInt(lower + 1, maxUpper + 1);
+    const magnitude = difficulty === 'hard' ? 4 : 3;
+    const coefficient = () => randomInt(1, magnitude + 1) * (difficulty === 'hard' && randomInt(4) === 0 ? -1 : 1);
+    const c = coefficient();
+    const b = type === 'constant' ? 0 : coefficient();
+    const a = type === 'quadratic' ? coefficient() : 0;
+    // The integrand is the derivative of ax³ + bx² + cx, so every answer is exact.
+    const terms = [[3 * a, 'x²'], [2 * b, 'x'], [c, '']].filter(([value, variable]) => value && (type !== 'constant' || !variable));
+    const integrand = terms.map(([value, variable], index) => `${index ? value < 0 ? ' − ' : ' + ' : value < 0 ? '−' : ''}${Math.abs(value) === 1 && variable ? '' : Math.abs(value)}${variable}`).join('');
+    const antiderivative = x => a * x ** 3 + b * x ** 2 + c * x;
+    question = { text: `∫_${lower}^${upper} ${integrand} dx`, math: { lower, upper, integrand }, answer: antiderivative(upper) - antiderivative(lower), topic: 'integration' };
+  } while (question.answer < 0 || question.answer > 100);
+  return question;
+}
+
+function advancedIntegrationQuestion(type) {
+  const k = randomInt(1, 5);
+  const coefficient = value => value === 1 ? '' : value;
+  let lower = 0, upper = 1, integrand, answer, math = { kind: type, k };
+  if (type === 'substitution') {
+    const power = randomInt(2) ? 2 : 3;
+    const n = power === 3 ? 1 : randomInt(1, 3);
+    upper = n;
+    integrand = `${2 * power * k}${power === 2 ? 'x' : 'x²'}(x${power === 2 ? '²' : '³'} + 1)`;
+    answer = k * ((n ** power + 1) ** 2 - 1);
+    math.power = power;
+  } else if (type === 'parts') {
+    const variant = randomInt(2) ? 'exponential' : 'logarithm';
+    if (variant === 'logarithm') { lower = 1; upper = 'e'; }
+    integrand = variant === 'exponential' ? `${coefficient(k)}xeˣ` : `${coefficient(k)}ln(x)`;
+    answer = k;
+    math.variant = variant;
+  } else if (type === 'trig') {
+    const variant = randomInt(2) ? 'sin' : 'cos';
+    upper = variant === 'sin' && randomInt(2) ? 'π' : 'π/2';
+    integrand = `${coefficient(k)}${variant}(x)`;
+    answer = upper === 'π' ? 2 * k : k;
+    math.variant = variant;
+  } else if (type === 'partialFractions') {
+    upper = randomInt(1, 3);
+    integrand = `${6 * k}(2 − x²)/((x + 1)²(x + 2)²)`;
+    answer = k;
+  } else if (type === 'numeric') {
+    upper = 2;
+    const a = randomInt(1, 5), b = randomInt(1, 6);
+    const rule = randomInt(2) ? 'trapezoidal' : 'simpson';
+    integrand = `${coefficient(a)}x${rule === 'trapezoidal' ? '²' : '³'} + ${b}`;
+    answer = (rule === 'trapezoidal' ? 3 : 4) * a + 2 * b;
+    math = { kind: type, a, b, rule, intervals: 2 };
+  } else {
+    integrand = `${4 * k}/(π(1 + x²))`;
+    answer = k;
+  }
+  const prefix = type === 'numeric' ? `${math.rule === 'simpson' ? 'Simpson' : 'Trapezoidal'} rule, n=2: ` : '';
+  return { text: `${prefix}∫_${lower}^${upper} ${integrand} dx`, math: { lower, upper, ...math }, answer, topic: 'integration' };
 }
 
 export function makeQuestion(settings = defaultSettings) {
   const choices = [
     ...settings.arithmetic.operations.map(operation => ['arithmetic', operation]),
     ...settings.trig.functions.map(fn => ['trig', fn]),
+    ...(settings.integration?.types ?? []).map(type => ['integration', type]),
   ];
   const [topic, type] = choices[randomInt(choices.length)];
-  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty) : arithmeticQuestion(type, settings.arithmetic.difficulty);
+  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic.difficulty);
 }
 
 export function publicQuestion(question, index) {
-  return { text: question.text, topic: question.topic, index };
+  return { text: question.text, math: question.math, choices: question.choices, topic: question.topic, index };
 }
 
 // A deliberately small arithmetic expression parser. It never evaluates JavaScript.
 export function parseAnswer(value) {
   if (typeof value !== 'string' || value.length > 64) return null;
-  const source = value.trim().toLowerCase().replaceAll('π', 'pi').replaceAll('√', 'sqrt');
+  const source = value.trim().toLowerCase().replace(/°$/, '').replaceAll('−', '-').replaceAll('π', 'pi').replaceAll('√', 'sqrt').replace(/(\d)(pi|sqrt)/g, '$1*$2').replace(/sqrt(\d+)(?![\d(])/g, 'sqrt($1)');
   if (!source || /[^\d.a-z+*/()\s-]/.test(source)) return null;
   const tokens = source.match(/sqrt|pi|(?:\d+\.?\d*|\.\d+)|[()+*/-]/g);
   if (!tokens || tokens.length > 60 || tokens.join('') !== source.replace(/\s/g, '')) return null;
@@ -128,7 +234,7 @@ export function parseAnswer(value) {
 }
 
 export function answerMatches(input, expected, topic = 'trig') {
-  const value = topic === 'arithmetic'
+  const value = topic === 'arithmetic' || topic === 'integration'
     ? typeof input === 'string' && /^-?\d{1,9}$/.test(input.trim()) ? Number(input.trim()) : null
     : parseAnswer(input);
   return value !== null && Math.abs(value - expected) <= 1e-5 * Math.max(1, Math.abs(expected));

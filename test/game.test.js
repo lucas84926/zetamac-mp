@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeQuestion, parseAnswer, answerMatches, normalizeSettings } from '../game.js';
+import { makeQuestion, parseAnswer, answerMatches, normalizeSettings, publicQuestion } from '../game.js';
 
 test('generated arithmetic has whole-number answers', () => {
   for (let i = 0; i < 500; i++) {
@@ -51,17 +51,72 @@ test('safe expression parser accepts fractions, radicals, and pi', () => {
   assert.equal(parseAnswer('sqrt(2)/2'), Math.sqrt(2) / 2);
   assert.equal(parseAnswer('pi'), Math.PI);
   assert.equal(parseAnswer('π/6'), Math.PI / 6);
+  assert.equal(parseAnswer('30°'), 30);
   assert.equal(parseAnswer('1/sqrt(3)'), 1 / Math.sqrt(3));
   assert.equal(parseAnswer('sqrt(-1)'), null);
   assert.equal(parseAnswer('1/0'), null);
   assert.equal(parseAnswer('process.exit()'), null);
-  assert.equal(parseAnswer('2pi'), null);
+  assert.equal(parseAnswer('2pi'), 2 * Math.PI);
+  assert.equal(parseAnswer('−π/6'), -Math.PI / 6);
+  assert.equal(parseAnswer('2√3/3'), 2 * Math.sqrt(3) / 3);
   assert.equal(answerMatches('sqrt(3)/3', 1 / Math.sqrt(3)), true);
   assert.equal(answerMatches('0.7071', Math.sqrt(2) / 2), true);
   assert.equal(answerMatches('0.7', Math.sqrt(2) / 2), false);
   assert.equal(answerMatches('13+7', 20, 'arithmetic'), false);
   assert.equal(answerMatches('20', 20, 'arithmetic'), true);
   assert.equal(answerMatches('sqrt(3)', Math.cos(Math.PI / 6) / Math.sin(Math.PI / 6), 'trig'), true);
+});
+
+test('trig settings generate degrees, principal inverse values, and safe MCQ choices', () => {
+  const empty = { arithmetic: { operations: [], difficulty: 'easy' }, integration: { types: [], difficulty: 'easy' } };
+  assert.equal(normalizeSettings({ ...empty, trig: { functions: ['sin'], difficulty: 'easy', format: 'guess', unit: 'degrees' } }), null);
+  assert.equal(normalizeSettings({ ...empty, trig: { functions: ['sin'], difficulty: 'easy', format: 'mcq', unit: 'gradians' } }), null);
+  for (const unit of ['degrees', 'radians']) {
+    for (const fn of ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan']) {
+      const settings = normalizeSettings({ ...empty, trig: { functions: [fn], difficulty: 'hard', format: 'mcq', unit } });
+      for (let i = 0; i < 100; i++) {
+        const question = makeQuestion(settings);
+        const publicView = publicQuestion(question, i);
+        assert.equal(question.topic, 'trig');
+        assert.equal(question.choices.length, 4);
+        assert.equal(new Set(question.choices).size, 4);
+        assert.equal(question.choices[question.choiceIndex], question.answerLabel);
+        assert.equal(publicView.answer, undefined);
+        assert.equal(publicView.choiceIndex, undefined);
+        assert.deepEqual(publicView.choices, question.choices);
+        if (fn.startsWith('a')) {
+          assert.ok(answerMatches(unit === 'degrees' ? String(question.answer) : question.answerLabel.replaceAll('−', '-'), question.answer, 'trig'));
+          if (fn === 'asin' || fn === 'atan') assert.ok(Math.abs(question.answer) <= (unit === 'degrees' ? 90 : Math.PI / 2));
+          if (fn === 'acos') assert.ok(question.answer >= 0 && question.answer <= (unit === 'degrees' ? 180 : Math.PI));
+        } else assert.match(question.math.angle, unit === 'degrees' ? /°$/ : /^(?:0|.*π.*)$/);
+      }
+    }
+  }
+});
+
+test('advanced definite integrals evaluate to their advertised short answers', () => {
+  const base = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } };
+  for (const type of ['substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig']) {
+    const settings = normalizeSettings({ ...base, integration: { types: [type], difficulty: 'hard' } });
+    for (let i = 0; i < 100; i++) {
+      const question = makeQuestion(settings);
+      const { math } = question;
+      assert.equal(math.kind, type);
+      assert.ok(Number.isInteger(question.answer) && question.answer >= 0 && question.answer <= 100);
+      assert.ok(answerMatches(String(question.answer), question.answer, 'integration'));
+      assert.equal(publicQuestion(question, i).answer, undefined);
+      let expected;
+      if (type === 'substitution') expected = math.k * ((math.upper ** math.power + 1) ** 2 - 1);
+      else if (type === 'parts') expected = math.k;
+      else if (type === 'trig') expected = math.upper === 'π' ? 2 * math.k : math.k;
+      else if (type === 'partialFractions') {
+        const f = x => x / ((x + 1) * (x + 2));
+        expected = 6 * math.k * (f(math.upper) - f(math.lower));
+      } else if (type === 'numeric') expected = (math.rule === 'simpson' ? 4 : 3) * math.a + 2 * math.b;
+      else expected = 4 * math.k / Math.PI * (Math.atan(math.upper) - Math.atan(math.lower));
+      assert.ok(Math.abs(question.answer - expected) < 1e-8, question.text);
+    }
+  }
 });
 
 test('settings require a question type and generate only selected topics', () => {
@@ -76,4 +131,37 @@ test('settings require a question type and generate only selected topics', () =>
   }
   const additionOnly = normalizeSettings({ arithmetic: { operations: ['addition'], difficulty: 'hard' }, trig: { functions: [], difficulty: 'easy' } });
   for (let i = 0; i < 100; i++) assert.match(makeQuestion(additionOnly).text, / \+ /);
+});
+
+test('integration questions have correctly evaluated integer answers at every level', () => {
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    for (const type of ['constant', 'linear', 'quadratic']) {
+      const settings = normalizeSettings({
+        arithmetic: { operations: [], difficulty: 'easy' },
+        trig: { functions: [], difficulty: 'easy' },
+        integration: { types: [type], difficulty },
+      });
+      assert.ok(settings);
+      for (let i = 0; i < 200; i++) {
+        const question = makeQuestion(settings);
+        const { lower, upper, integrand } = question.math;
+        assert.equal(question.topic, 'integration');
+        assert.ok(Number.isInteger(question.answer));
+        assert.ok(question.answer >= 0 && question.answer <= 100);
+        assert.ok(lower >= 0 && upper > lower && upper <= (difficulty === 'easy' ? 3 : difficulty === 'medium' ? 4 : 5));
+        assert.equal(publicQuestion(question, i).answer, undefined);
+        const coefficients = [0, 0, 0];
+        for (const match of integrand.replaceAll('−', '-').matchAll(/([+-]?\s*\d*)(x²|x)?/g)) {
+          if (!match[0].trim()) continue;
+          const raw = match[1].replaceAll(' ', '');
+          const coefficient = raw === '' || raw === '+' ? 1 : raw === '-' ? -1 : Number(raw);
+          coefficients[match[2] === 'x²' ? 2 : match[2] === 'x' ? 1 : 0] = coefficient;
+        }
+        const integral = x => coefficients[2] * x ** 3 / 3 + coefficients[1] * x ** 2 / 2 + coefficients[0] * x;
+        assert.equal(question.answer, integral(upper) - integral(lower), question.text);
+        assert.equal(answerMatches(String(question.answer), question.answer, 'integration'), true);
+        assert.equal(answerMatches('1+1', 2, 'integration'), false);
+      }
+    }
+  }
 });

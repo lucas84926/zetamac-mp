@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { makeQuestion, answerMatches, defaultSettings, normalizeSettings, publicQuestion } from './game.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
+const packageVersion = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 const rooms = new Map();
 const MAX_ROOMS = 200;
 const MAX_PLAYERS = 30;
@@ -13,14 +14,15 @@ const READY_MS = 5000;
 const HOST_RECONNECT_GRACE_MS = Math.max(0, Number(process.env.HOST_RECONNECT_GRACE_MS ?? 20_000));
 const EMPTY_ROOM_GRACE_MS = 2 * 60_000;
 const ROOM_IDLE_MS = 15 * 60_000;
-const durations = new Set([30, 60, 90, 120]);
+const durations = new Set([30, 60, 90, 120, 180, 300, 600]);
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/fonts/STIXTwoMath-Regular.woff2': ['fonts/STIXTwoMath-Regular.woff2', 'font/woff2'],
 };
-const siteFiles = ['server.js', 'game.js', 'public/index.html', 'public/app.js', 'public/styles.css', 'public/favicon.svg'];
+const siteFiles = ['server.js', 'game.js', 'package.json', 'public/index.html', 'public/app.js', 'public/styles.css', 'public/favicon.svg', 'public/fonts/STIXTwoMath-Regular.woff2'];
 
 async function siteModified() {
   const times = await Promise.all(siteFiles.map(async file => (await stat(join(root, file))).mtimeMs));
@@ -83,6 +85,22 @@ function roundSummary(room, player) {
     yourAverageSecondsPerCorrect: player?.score ? lastCorrectTime(player) / player.score : null,
   };
 }
+function roundReview(room, player) {
+  if (room.status !== 'results' || !player || !room.game) return null;
+  const entry = record => {
+    const question = room.game.questions[record.index];
+    return {
+      ...publicQuestion(question, record.index),
+      result: record.result,
+      selected: record.result === 'unanswered' ? null : question.choices ? question.choices[record.choice] : record.answer,
+      correctAnswer: question.answerLabel ?? String(question.answer),
+      timeTakenSeconds: record.timeTakenSeconds ?? null,
+    };
+  };
+  const review = player.review.map(entry);
+  if (room.game.questions[player.index]) review.push(entry({ index: player.index, result: 'unanswered' }));
+  return review;
+}
 function snapshot(room, player) {
   const game = room.game;
   const active = room.status === 'playing';
@@ -94,6 +112,7 @@ function snapshot(room, player) {
     question: active && player ? publicQuestion(game.questions[player.index], player.index) : null,
     progress: game ? [...room.players.values()].map(p => ({ id: p.id, name: p.name, points: p.progress })) : [],
     summary: roundSummary(room, player),
+    review: roundReview(room, player),
   };
 }
 function send(res, data) {
@@ -192,8 +211,8 @@ function validateName(room, name) {
   return null;
 }
 function startRound(room) {
-  for (const p of room.players.values()) { p.score = 0; p.index = 0; p.progress = [[0, 0]]; }
   const startsAt = Date.now() + READY_MS;
+  for (const p of room.players.values()) { p.score = 0; p.index = 0; p.progress = [[0, 0]]; p.review = []; p.questionStartedAt = startsAt; }
   room.game = { id: token().slice(0, 12), questions: [makeQuestion(room.settings)], startsAt, endsAt: startsAt + room.duration * 1000 };
   room.status = 'ready';
   room.lastActivity = Date.now();
@@ -211,7 +230,7 @@ export async function route(req, res) {
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-store' };
     if (path === '/') {
       const modified = await siteModified();
-      content = content.toString().replace('__LAST_MODIFIED_DATE__', modified.date).replace('__LAST_MODIFIED_LABEL__', modified.label);
+      content = content.toString().replace('__LAST_MODIFIED_DATE__', modified.date).replace('__LAST_MODIFIED_LABEL__', modified.label).replace('__VERSION__', packageVersion);
       headers['Last-Modified'] = modified.http;
     }
     res.writeHead(200, headers);
@@ -327,15 +346,26 @@ export async function route(req, res) {
     if (Date.now() >= room.game.endsAt) { finish(room); return fail(res, 409, 'Time is up.'); }
     if (data.roundId !== room.game.id || data.index !== player.index) return fail(res, 409, 'Question changed.');
     const question = room.game.questions[player.index];
-    const correct = answerMatches(data.answer, question.answer, question.topic);
+    const multipleChoice = question.topic === 'trig' && Array.isArray(question.choices);
+    if (multipleChoice && (!Number.isInteger(data.choice) || data.choice < 0 || data.choice >= question.choices.length)) return fail(res, 400, 'Choose one of the answers.');
+    const correct = multipleChoice
+      ? data.choice === question.choiceIndex
+      : answerMatches(data.answer, question.answer, question.topic);
+    const answeredAt = Date.now();
+    const seconds = Math.max(0, Math.min(room.duration, (answeredAt - room.game.startsAt) / 1000));
+    const timeTakenSeconds = Math.max(0, (answeredAt - player.questionStartedAt) / 1000);
     if (correct) {
       player.score++;
-      player.index++;
-      player.progress.push([Math.max(0, Math.min(room.duration, (Date.now() - room.game.startsAt) / 1000)), player.score]);
+      player.progress.push([seconds, player.score]);
     }
-    room.lastActivity = Date.now();
-    if (correct) broadcast(room);
-    return json(res, 200, { correct });
+    if (correct || multipleChoice) {
+      player.review.push({ index: player.index, result: correct ? 'correct' : 'incorrect', choice: multipleChoice ? data.choice : undefined, answer: multipleChoice ? undefined : data.answer.trim(), timeTakenSeconds });
+      player.index++;
+      player.questionStartedAt = answeredAt;
+    }
+    room.lastActivity = answeredAt;
+    if (correct || multipleChoice) broadcast(room);
+    return json(res, 200, { correct, ...(multipleChoice ? { skipped: !correct } : {}) });
   }
   return fail(res, 404, 'Not found.');
 }

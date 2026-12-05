@@ -3,16 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101827">
+  <meta name="theme-color" content="#f4f7f2">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/STIXTwoMath-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <title>Zetamac MP</title>
-  <script>try { document.documentElement.dataset.theme = localStorage.getItem('zetamac-mp-theme') === 'light' ? 'light' : 'dark'; } catch { document.documentElement.dataset.theme = 'light'; } document.querySelector('meta[name="theme-color"]').content = document.documentElement.dataset.theme === 'light' ? '#f4f7f2' : '#101827';</script>
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem('zetamac-mp-theme') === 'dark' ? 'dark' : 'light'; } catch { document.documentElement.dataset.theme = 'light'; } document.querySelector('meta[name="theme-color"]').content = document.documentElement.dataset.theme === 'light' ? '#f4f7f2' : '#101827';</script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div id="app"></div>
   <noscript><p class="no-script">Zetamac Multiplayer is a multiplayer math practice game. Enable JavaScript to create or join a room.</p></noscript>
-  <footer class="site-footer">Site last modified: <time datetime="__LAST_MODIFIED_DATE__">__LAST_MODIFIED_LABEL__</time></footer>
+  <footer class="site-footer"><span>Zetamac MP v__VERSION__</span><span>Updated <time datetime="__LAST_MODIFIED_DATE__">__LAST_MODIFIED_LABEL__</time></span><a href="https://github.com/lucas84926/zetamac-mp">GitHub ↗</a></footer>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -58,6 +58,7 @@ test('two players share questions and advance independently', async () => {
   const ready = await get(`${path}?token=${host.token}`);
   assert.equal(ready.room.status, 'ready');
   assert.equal(ready.question, null);
+  assert.equal(ready.review, null);
   assert.equal(ready.endsAt - ready.startsAt, 30000);
   assert.deepEqual(ready.progress[0].points, [[0, 0]]);
   await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, answer: '1' }, 409);
@@ -66,6 +67,7 @@ test('two players share questions and advance independently', async () => {
   const a = await get(`${path}?token=${host.token}`);
   const b = await get(`${path}?token=${guest.token}`);
   assert.equal(a.question.text, b.question.text);
+  assert.equal(a.review, null);
   assert.equal(a.room.status, 'playing');
   assert.equal((await get(path)).question, null);
   await post(`${path}/join`, { name: 'Late' }, 409);
@@ -85,16 +87,74 @@ test('two players share questions and advance independently', async () => {
   assert.equal((await get('/api/rooms')).find(r => r.code === host.code).status, 'playing');
   await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, answer: String(solve(a.question.text)) }, 409);
   await post(`${path}/start`, { token: host.token }, 409);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 1, answer: String(solve(advanced.question.text)) }), { correct: true });
+  const afterSecond = await get(`${path}?token=${host.token}`);
   sweepRooms(Date.now() + 31_000);
   const finished = await get(`${path}?token=${host.token}`);
   assert.equal(finished.room.status, 'results');
   assert.equal(finished.question, null);
   assert.deepEqual(finished.summary.winners.map(player => player.name), ['Alex']);
-  assert.equal(finished.summary.bestScore, 1);
-  assert.equal(finished.summary.averageScore, 0.5);
-  assert.equal(finished.summary.totalCorrect, 1);
+  assert.equal(finished.summary.bestScore, 2);
+  assert.equal(finished.summary.averageScore, 1);
+  assert.equal(finished.summary.totalCorrect, 2);
+  assert.equal(finished.review[0].result, 'correct');
+  assert.equal(finished.review[0].correctAnswer, String(solve(a.question.text)));
+  assert.equal(finished.review[0].selected, String(solve(a.question.text)));
+  assert.equal(finished.review[1].result, 'correct');
+  assert.equal(finished.review[2].result, 'unanswered');
+  assert.equal(finished.review[0].timeTakenSeconds, afterSecond.progress[0].points[1][0]);
+  assert.ok(Math.abs(finished.review[1].timeTakenSeconds - (afterSecond.progress[0].points[2][0] - afterSecond.progress[0].points[1][0])) < 1e-9);
+  assert.equal(finished.review[2].timeTakenSeconds, null);
+  assert.equal((await get(path)).review, null);
   assert.ok(finished.summary.yourAverageSecondsPerCorrect >= 0);
   assert.equal((await get(path)).summary.yourAverageSecondsPerCorrect, null);
+});
+
+test('trig MCQ choices are shared and one wrong choice skips without scoring', async () => {
+  const host = await post('/api/rooms', { name: 'MCQ host', capacity: 2, duration: 30 }, 201);
+  const path = `/api/rooms/${host.code}`;
+  const guest = await post(`${path}/join`, { name: 'MCQ guest' }, 201);
+  await post(`${path}/settings`, { token: host.token, name: 'Trig choices', capacity: 2, duration: 30, public: false, settings: {
+    arithmetic: { operations: [], difficulty: 'easy' },
+    trig: { functions: ['asin'], difficulty: 'easy', format: 'mcq', unit: 'degrees' },
+    integration: { types: [], difficulty: 'easy' },
+  } });
+  await post(`${path}/start`, { token: host.token });
+  await new Promise(resolve => setTimeout(resolve, 5100));
+  const a = await get(`${path}?token=${host.token}`);
+  const b = await get(`${path}?token=${guest.token}`);
+  assert.equal(a.question.topic, 'trig');
+  assert.equal(a.question.choices.length, 4);
+  assert.deepEqual(a.question.choices, b.question.choices);
+  assert.equal(a.question.answer, undefined);
+  assert.equal(a.question.choiceIndex, undefined);
+  const input = /^asin\((.+)\)$/.exec(a.question.text)[1];
+  const correct = { '0': '0°', '1/2': '30°', '√2/2': '45°', '√3/2': '60°', '1': '90°' }[input];
+  const correctIndex = a.question.choices.indexOf(correct);
+  assert.ok(correctIndex >= 0);
+  const wrongIndex = a.question.choices.findIndex((_, index) => index !== correctIndex);
+  await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, choice: 8 }, 400);
+  assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, choice: wrongIndex }), { correct: false, skipped: true });
+  const skipped = await get(`${path}?token=${host.token}`);
+  assert.equal(skipped.you.score, 0);
+  assert.equal(skipped.question.index, 1);
+  await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, choice: correctIndex }, 409);
+  assert.deepEqual(await post(`${path}/answer`, { token: guest.token, roundId: b.roundId, index: 0, choice: correctIndex }), { correct: true, skipped: false });
+  assert.equal((await get(`${path}?token=${guest.token}`)).you.score, 1);
+  sweepRooms(Date.now() + 31_000);
+  const hostReview = (await get(`${path}?token=${host.token}`)).review;
+  const guestReview = (await get(`${path}?token=${guest.token}`)).review;
+  assert.equal(hostReview[0].result, 'incorrect');
+  assert.equal(hostReview[0].selected, a.question.choices[wrongIndex]);
+  assert.equal(hostReview[0].correctAnswer, correct);
+  assert.deepEqual(hostReview[0].choices, a.question.choices);
+  assert.equal(guestReview[0].result, 'correct');
+  assert.equal(guestReview[0].selected, correct);
+  assert.equal((await get(path)).review, null);
+  await post(`${path}/start`, { token: host.token });
+  assert.equal((await get(`${path}?token=${host.token}`)).review, null);
+  await post(`${path}/close`, { token: host.token });
 });
 
 test('a reconnecting room read settles an overdue round before returning a question', async () => {
@@ -158,6 +218,17 @@ test('host can configure topics and end a room', async () => {
   assert.equal(configured.room.name, 'Trig practice');
   assert.equal(configured.room.duration, 60);
   assert.deepEqual(configured.settings.trig.functions, ['sin', 'cos']);
+  await post(`${path}/settings`, { ...payload, settings: {
+    arithmetic: { operations: [], difficulty: 'medium' },
+    trig: { functions: [], difficulty: 'easy' },
+    integration: { types: ['constant', 'linear', 'quadratic'], difficulty: 'hard' },
+  } });
+  assert.deepEqual((await get(`${path}?token=${host.token}`)).settings.integration, { types: ['constant', 'linear', 'quadratic'], difficulty: 'hard' });
+  for (const duration of [180, 300, 600]) {
+    await post(`${path}/settings`, { ...payload, duration });
+    assert.equal((await get(`${path}?token=${host.token}`)).room.duration, duration);
+  }
+  await post(`${path}/settings`, { ...payload, duration: 0 }, 400);
   await post(`${path}/start`, { token: host.token });
   await post(`${path}/settings`, payload, 409);
   await post(`${path}/close`, { token: guest.token }, 403);

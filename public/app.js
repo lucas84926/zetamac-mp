@@ -8,6 +8,7 @@ let notice = '';
 let settingsOpen = false;
 let lastAttemptedKey = '';
 let choicePending = false;
+let skipPending = false;
 let choiceFeedback = null;
 let rejoinDismissed = false;
 let phaseRefreshInFlight = false;
@@ -49,7 +50,7 @@ function homeHero() {
   return `<section class="hero"><div class="eyebrow">ZETAMAC, MULTIPLAYER</div><h1>Math rounds with friends.</h1><p>Pick arithmetic, trig, or integrals. Race through the same questions at your own pace.</p></section>`;
 }
 function homeDetails() {
-  return `<section class="topics-panel" aria-labelledby="topics-title"><div class="eyebrow">CHOOSE YOUR PRACTICE</div><h2 id="topics-title">Topics for every round</h2><div class="topics-grid"><div class="topic-card"><span>01 / ORIGINAL ZETAMAC</span><h3>Arithmetic</h3><p>Addition, subtraction, multiplication, and division with whole-number answers.</p></div><div class="topic-card"><span>02 / AP PRECALCULUS</span><h3>Trigonometry</h3><p>Unit-circle and inverse trig in degrees or radians. Choose quick MCQ or typed answers.</p></div><div class="topic-card"><span>03 / AP CALCULUS</span><h3>Definite integrals</h3><p>Polynomials, substitution, parts, trig, partial fractions, and numerical rules.</p></div></div></section><section class="about-panel" aria-labelledby="about-title"><div class="about-heading"><div class="eyebrow">ABOUT THE PROJECT</div><h2 id="about-title">Practice math together</h2></div><p>Inspired by <a href="https://arithmetic.zetamac.com/"><u>Zetamac</u></a> and <a href="https://github.com/kevinqsu/ranked-zetamac"><u>Ranked Zetamac</u></a>, this project puts fast math practice in a shared room. The host picks topics and a timer; players follow live scores and review their answers afterward. Rooms are temporary and need no account.</p></section>`;
+  return `<section class="topics-panel" aria-labelledby="topics-title"><div class="eyebrow">CHOOSE YOUR PRACTICE</div><h2 id="topics-title">Topics for every round</h2><div class="topics-grid"><div class="topic-card"><span>01 / ORIGINAL ZETAMAC</span><h3>Arithmetic</h3><p>Addition, subtraction, multiplication, and division with whole-number answers.</p></div><div class="topic-card"><span>02 / AP PRECALCULUS</span><h3>Trigonometry</h3><p>Unit-circle and inverse trig in degrees or radians. Choose quick MCQ or typed answers.</p></div><div class="topic-card"><span>03 / AP CALCULUS</span><h3>Definite integrals</h3><p>Polynomials, substitution, parts, six trig power families, partial fractions, and error estimates.</p></div></div></section><section class="about-panel" aria-labelledby="about-title"><div class="about-heading"><div class="eyebrow">ABOUT THE PROJECT</div><h2 id="about-title">Practice math together</h2></div><p>Inspired by <a href="https://arithmetic.zetamac.com/"><u>Zetamac</u></a> and <a href="https://github.com/kevinqsu/ranked-zetamac"><u>Ranked Zetamac</u></a>, this project puts fast math practice in a shared room. The host picks topics and a timer; players follow live scores and review their answers afterward. Rooms are temporary and need no account.</p></section>`;
 }
 function home() {
   roomCode = null; state = null; spectator = false;
@@ -153,21 +154,32 @@ function resultSummary() {
     ['Round average pace', pace(summary?.averageSecondsPerCorrect)],
   ];
   if (state.you) stats.push(['Your average pace', pace(summary?.yourAverageSecondsPerCorrect)]);
+  const longest = entry => entry?.timeTakenSeconds == null ? '—' : `${pace(entry.timeTakenSeconds)} · Q${entry.index + 1}`;
+  const yourLongest = state.you ? `<div><strong>${longest(summary?.yourLongestQuestion)}</strong><span>Your longest question</span></div>` : '';
+  const roomLongest = summary?.roomLongestQuestion;
+  const longestHighlights = `<div class="longest-highlights">${yourLongest}<div><strong>${longest(roomLongest)}</strong><span>Room longest${roomLongest ? ` · ${escape(roomLongest.name)}` : ''}</span></div></div>`;
+  const allLongest = summary?.longestByPlayer?.length > 1 ? `<details class="longest-details" ${summary.longestByPlayer.length <= 4 ? 'open' : ''}><summary>All players’ longest questions</summary><div>${summary.longestByPlayer.map(item => `<div><span>${escape(item.name)}</span><strong>${longest(item)}</strong></div>`).join('')}</div></details>` : '';
   const tiedNames = winners.length > 2 ? `<p class="result-tie">${escape(winners.map(item => item.name).join(', '))}</p>` : '';
   const reviewNudge = state.you && state.review?.length ? '<button class="review-nudge" type="button" data-action="review">Your question review is below <span aria-hidden="true">↓</span></button>' : '';
-  return `<div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}<div class="result-stats">${stats.map(([label, value]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>${reviewNudge}<p class="result-note">Pace = time through the last correct answer ÷ correct answers.</p>`;
+  return `<div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}<div class="result-stats">${stats.map(([label, value]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>${longestHighlights}${allLongest}${reviewNudge}<p class="result-note">Pace = time through the last correct answer ÷ correct answers. Longest times include skipped and unanswered questions.</p>`;
 }
 function reviewCard() {
   const entries = state.review ?? [];
   if (!entries.length) return '';
   const toRevisit = entries.filter(item => item.result !== 'correct').length;
+  const times = entries.map(item => item.timeTakenSeconds).filter(Number.isFinite).sort((a, b) => a - b);
+  const median = times.length ? (times[Math.floor((times.length - 1) / 2)] + times[Math.floor(times.length / 2)]) / 2 : 0;
+  const slowThreshold = Math.max(5, median * 1.5);
+  const slowIndexes = new Set(entries.filter(item => item.timeTakenSeconds >= slowThreshold).map(item => item.index));
+  if (!slowIndexes.size && times.at(-1) >= 5) slowIndexes.add(entries.find(item => item.timeTakenSeconds === times.at(-1)).index);
   const mathAnswer = value => `<math>${valueMath(value)}</math>`;
-  return `<section class="review-card" id="question-review"><div class="review-heading"><div><span class="eyebrow">YOUR ROUND</span><h2>Question review</h2></div><span>${entries.length - toRevisit} correct · ${toRevisit} to revisit</span></div><p class="review-intro">Open a question to see your answer and the correct answer. Missed and unanswered questions are open below.</p><div class="review-list">${entries.map(item => {
-    const label = item.result === 'correct' ? 'Correct' : item.result === 'incorrect' ? 'Missed' : 'Unanswered';
-    const selected = item.selected === null ? 'No answer' : item.choices ? mathAnswer(item.selected) : escape(item.selected);
+  return `<section class="review-card" id="question-review"><div class="review-heading"><div><span class="eyebrow">YOUR ROUND</span><h2>Question review</h2></div><span>${entries.length - toRevisit} correct · ${toRevisit} to revisit</span></div><p class="review-intro">Open a question to see your answer and the correct answer. Long time highlights your slower questions.</p><div class="review-list">${entries.map(item => {
+    const label = item.result === 'correct' ? 'Correct' : item.result === 'incorrect' ? 'Missed' : item.result === 'skipped' ? 'Skipped' : 'Unanswered';
+    const slow = slowIndexes.has(item.index);
+    const selected = item.result === 'skipped' ? 'Skipped' : item.selected === null ? 'No answer' : item.choices ? mathAnswer(item.selected) : escape(item.selected);
     const correct = item.topic === 'trig' ? mathAnswer(item.correctAnswer) : escape(item.correctAnswer);
     const choices = item.choices ? `<div class="review-choices">${item.choices.map((choice, index) => `<div class="review-choice ${choice === item.selected ? 'chosen' : ''} ${choice === item.correctAnswer ? 'right' : ''}"><span>${index + 1}</span>${mathAnswer(choice)}<small>${choice === item.correctAnswer ? 'Correct' : choice === item.selected ? 'Your choice' : ''}</small></div>`).join('')}</div>` : '';
-    return `<details class="review-entry ${item.result}" ${item.result === 'correct' ? '' : 'open'}><summary><span class="review-number">${String(item.index + 1).padStart(2, '0')}</span><span class="review-summary-question">${escape(item.text)}</span><span class="review-status">${label}</span></summary><div class="review-detail"><div class="review-question ${item.topic === 'integration' ? `review-integral ${item.math?.kind === 'partialFractions' ? 'review-pfd' : ''}` : ''}">${formatQuestion(item)}</div>${choices}<div class="review-answers"><div><small>Your answer</small><strong>${selected}</strong></div><div><small>Correct answer</small><strong>${correct}</strong></div>${item.timeTakenSeconds === null ? '' : `<div><small>Time taken</small><strong>${item.timeTakenSeconds.toFixed(1)}s</strong></div>`}</div></div></details>`;
+    return `<details class="review-entry ${item.result} ${slow ? 'slow' : ''}" ${item.result === 'correct' && !slow ? '' : 'open'}><summary><span class="review-number">${String(item.index + 1).padStart(2, '0')}</span><span class="review-summary-question">${escape(item.text)}</span><span class="review-status">${label}</span>${slow ? '<span class="review-long">Long time</span>' : ''}</summary><div class="review-detail"><div class="review-question ${item.topic === 'integration' ? `review-integral ${item.math?.kind === 'partialFractions' ? 'review-pfd' : ''}` : ''}">${formatQuestion(item)}</div>${choices}<div class="review-answers"><div><small>Your answer</small><strong>${selected}</strong></div><div><small>Correct answer</small><strong>${correct}</strong></div>${item.timeTakenSeconds === null ? '' : `<div><small>Time taken</small><strong>${item.timeTakenSeconds.toFixed(1)}s</strong></div>`}</div></div></details>`;
   }).join('')}</div></section>`;
 }
 const arithmeticOptions = ['addition', 'subtraction', 'multiplication', 'division'];
@@ -187,6 +199,7 @@ function polynomialMath(integrand) {
 function valueMath(label) {
   const value = String(label).replaceAll('-', '−');
   if (value === 'e') return '<mi>e</mi>';
+  if (value === 'ln 2') return `<mrow><mi mathvariant="normal">ln</mi>${mathNumber(2)}</mrow>`;
   const degrees = /^(−?\d+)°$/.exec(value);
   if (degrees) return `${mathNumber(degrees[1])}${mathOperator('°')}`;
   const pi = /^(−?)(\d*)π(?:\/(\d+))?$/.exec(value);
@@ -207,20 +220,32 @@ const squaredX = `<msup><mi>x</mi>${mathNumber(2)}</msup>`;
 function advancedIntegrandMath(math) {
   const { kind, k } = math;
   if (kind === 'substitution') {
+    if (math.variant === 'affine') return `${mathNumber(math.power * k)}${math.power === 2 ? `<mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}</mrow>` : `<msup><mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}</mrow>${mathNumber(2)}</msup>`}`;
+    if (math.variant === 'sine') return `${mathNumber(math.power * k)}${math.power === 2 ? '<mi mathvariant="normal">sin</mi>' : `<msup><mi mathvariant="normal">sin</mi>${mathNumber(2)}</msup>`}<mi>x</mi><mi mathvariant="normal">cos</mi><mi>x</mi>`;
+    if (math.variant === 'exponential') return `${mathNumber(2 * k)}<msup><mi>e</mi><mi>x</mi></msup>${mathOperator('(')}<msup><mi>e</mi><mi>x</mi></msup>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}`;
     const power = math.power;
     return `${mathNumber(2 * power * k)}${power === 2 ? '<mi>x</mi>' : squaredX}${mathOperator('(')}<msup><mi>x</mi>${mathNumber(power)}</msup>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}`;
   }
   if (kind === 'parts') return math.variant === 'logarithm' ? `${k === 1 ? '' : mathNumber(k)}<mi mathvariant="normal">ln</mi>${mathOperator('(')}<mi>x</mi>${mathOperator(')')}` : `${k === 1 ? '' : mathNumber(k)}<mi>x</mi><msup><mi>e</mi><mi>x</mi></msup>`;
-  if (kind === 'trig') return `${k === 1 ? '' : mathNumber(k)}<mi mathvariant="normal">${math.variant}</mi>${mathOperator('(')}<mi>x</mi>${mathOperator(')')}`;
-  if (kind === 'partialFractions') return `<mfrac><mrow>${mathNumber(6 * k)}${mathOperator('(')}${mathNumber(2)}${mathOperator('−')}${squaredX}${mathOperator(')')}</mrow><mrow><msup><mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}</mrow>${mathNumber(2)}</msup><msup><mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(2)}${mathOperator(')')}</mrow>${mathNumber(2)}</msup></mrow></mfrac>`;
-  if (kind === 'numeric') return `${math.a === 1 ? '' : mathNumber(math.a)}<msup><mi>x</mi>${mathNumber(math.rule === 'simpson' ? 3 : 2)}</msup>${mathOperator('+')}${mathNumber(math.b)}`;
+  if (kind === 'trig') {
+    const terms = math.terms.map((term, index) => `${index ? mathOperator('+') : ''}${term.coefficient === 1 ? '' : mathNumber(term.coefficient)}${term.factors.map(([fn, power]) => `${power === 1 ? `<mi mathvariant="normal">${fn}</mi>` : `<msup><mi mathvariant="normal">${fn}</mi>${mathNumber(power)}</msup>`}<mi>x</mi>`).join('')}`).join('');
+    const scale = math.overPi ? `<mfrac>${mathNumber(math.scale)}<mi>π</mi></mfrac>` : mathNumber(math.scale);
+    return `${scale}${math.terms.length > 1 ? `${mathOperator('(')}${terms}${mathOperator(')')}` : terms}`;
+  }
+  if (kind === 'partialFractions') return `${mathNumber(k)}${mathOperator('+')}<mfrac><mrow>${mathNumber(math.profile === 1 ? 3 : 4)}<mi>x</mi>${mathOperator('−')}${mathNumber(math.profile === 1 ? 1 : 2)}</mrow><mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}${mathOperator('(')}${mathNumber(math.profile === 1 ? 3 : 4)}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}</mrow></mfrac>`;
   return `<mfrac>${mathNumber(4 * k)}<mrow><mi>π</mi>${mathOperator('(')}${mathNumber(1)}${mathOperator('+')}${squaredX}${mathOperator(')')}</mrow></mfrac>`;
 }
 function formatQuestion(question) {
   let expression;
+  if (question.math?.kind === 'numeric') {
+    const { rule, lower, upper, intervals, K, a, b, c, cubic } = question.math;
+    const fn = `${a}x${cubic ? '³' : '²'}${b ? ` + ${b === 1 ? '' : b}x` : ''}${c ? ` + ${c}` : ''}`;
+    const instruction = `${rule === 'trapezoid' ? 'Trapezoid' : 'Midpoint'} error bound · f(x) = ${fn} · [${lower}, ${upper}] · n = ${intervals} · |f″(x)| ≤ ${K}`;
+    return `<div class="math-instruction">${instruction}</div><math display="block" aria-label="${escape(question.text)}"><mrow>${mathOperator('|')}<msub><mi>E</mi><mi>${rule === 'trapezoid' ? 'T' : 'M'}</mi></msub>${mathOperator('|')}${mathOperator('≤')}${mathOperator('?')}</mrow></math>`;
+  }
   if (question.topic === 'integration' && question.math) {
     const { lower, upper, integrand, kind } = question.math;
-    expression = `<msubsup><mo largeop="true">∫</mo>${valueMath(lower)}${valueMath(upper)}</msubsup>${kind ? advancedIntegrandMath(question.math) : polynomialMath(integrand)}<mspace width=".18em"/><mi mathvariant="normal">d</mi><mi>x</mi>`;
+    expression = `<msubsup><mo largeop="true">∫</mo>${valueMath(lower)}${valueMath(upper)}</msubsup><mspace width=".12em"/>${kind ? advancedIntegrandMath(question.math) : polynomialMath(integrand)}<mspace width=".18em"/><mi mathvariant="normal">d</mi><mi>x</mi>`;
   } else if (question.topic === 'trig' && question.math) {
     const { fn, angle } = question.math;
     const functionMath = fn.startsWith('a') ? `<msup><mi mathvariant="normal">${escape(fn.slice(1))}</mi>${mathNumber('−1')}</msup>` : `<mi mathvariant="normal">${escape(fn)}</mi>`;
@@ -230,11 +255,15 @@ function formatQuestion(question) {
     if (!arithmetic) return escape(question.text);
     expression = `${mathNumber(arithmetic[1])}${mathOperator(arithmetic[2])}${mathNumber(arithmetic[3])}`;
   }
-  return `${question.math?.kind === 'numeric' ? `<div class="math-instruction">Use ${question.math.rule === 'simpson' ? 'Simpson’s' : 'the trapezoidal'} rule with 2 intervals</div>` : ''}<math display="block" aria-label="${escape(question.text)} equals question mark"><mrow>${expression}${answerPrompt}</mrow></math>`;
+  return `<math display="block" aria-label="${escape(question.text)} equals question mark"><mrow>${expression}${answerPrompt}</mrow></math>`;
+}
+function readyQuestion() {
+  return `<math display="block" aria-label="Question starts soon: unknown plus unknown equals unknown"><mrow>${mathOperator('?')}${mathOperator('+')}${mathOperator('?')}${answerPrompt}</mrow></math>`;
 }
 function topicList(group, options, selected) {
-  const labels = { asin: 'sin⁻¹', acos: 'cos⁻¹', atan: 'tan⁻¹', substitution: 'u-substitution', parts: 'By parts', partialFractions: 'Partial fractions', numeric: 'Numerical rules', inverseTrig: 'Inverse trig' };
-  return `<label class="select-all"><input type="checkbox" data-select-all="${group}" ${selected.length === options.length ? 'checked' : ''}> Select all ${group}</label><div class="topic-list">${options.map(value => `<label class="topic-option"><input type="checkbox" name="${group}" value="${value}" ${selected.includes(value) ? 'checked' : ''}><span>${labels[value] ?? value[0].toUpperCase() + value.slice(1)}</span></label>`).join('')}</div>`;
+  const labels = { asin: 'sin⁻¹', acos: 'cos⁻¹', atan: 'tan⁻¹', substitution: 'u-substitution', parts: 'By parts', trig: 'Trig powers I–VI', partialFractions: 'Partial fractions', numeric: 'Error estimates', inverseTrig: 'Inverse trig' };
+  const familyGuide = group === 'integration' ? `<details class="topic-explainer"><summary>What are trig families I–VI?</summary><div><span><b>I</b> Odd sin or cos powers</span><span><b>II</b> Even sin or cos powers</span><span><b>III</b> Mixed sin/cos, one odd</span><span><b>IV</b> Mixed sin/cos, both even</span><span><b>V</b> Tan or cot powers</span><span><b>VI</b> Tan·sec or cot·csc, even sec/csc power</span></div></details>` : '';
+  return `<label class="select-all"><input type="checkbox" data-select-all="${group}" ${selected.length === options.length ? 'checked' : ''}> Select all ${group}</label><div class="topic-list">${options.map(value => `<label class="topic-option"><input type="checkbox" name="${group}" value="${value}" ${selected.includes(value) ? 'checked' : ''}><span>${labels[value] ?? value[0].toUpperCase() + value.slice(1)}</span></label>`).join('')}</div>${familyGuide}`;
 }
 function syncSelectAll(form) {
   for (const toggle of form.querySelectorAll('[data-select-all]')) {
@@ -264,16 +293,29 @@ function showChoiceFeedback(correct) {
   }, 900);
 }
 function difficultyControl(subject, selected) {
-  return `<div class="difficulty-control" role="group" aria-label="${subject} difficulty">${['easy', 'medium', 'hard'].map(level => `<label><input type="radio" name="${subject}-difficulty" value="${level}" ${selected === level ? 'checked' : ''}><span>${level}</span></label>`).join('')}</div>`;
+  return `<div class="difficulty-setting"><div class="difficulty-control" role="group" aria-label="${subject} difficulty">${['easy', 'medium', 'hard'].map(level => `<label title="${escape(difficultyDescriptions[subject][level])}"><input type="radio" name="${subject}-difficulty" value="${level}" ${selected === level ? 'checked' : ''}><span>${level}</span></label>`).join('')}</div><p class="difficulty-summary" data-difficulty-summary="${subject}">${difficultyDescriptions[subject][selected]}</p></div>`;
+}
+const difficultyDescriptions = {
+  arithmetic: { easy: '2–20 for +/−; factors 2–12.', medium: '2–100 for +/−; factors up to 12 × 100.', hard: '2–300 for +/−; factors up to 20 × 200.' },
+  trig: { easy: 'First-quadrant unit-circle angles.', medium: 'Standard angles around the full circle.', hard: 'Full circle, negative angles, and angles beyond 2π.' },
+  integration: { easy: 'Polynomial bounds to 3; basic u-sub; odd trig families I and III; quadratic error bounds.', medium: 'Bounds to 4; more u-sub; trig families I–IV; varied error intervals.', hard: 'Bounds to 5 with signed coefficients; exp u-sub; all six trig families; cubic error bounds.' },
+};
+function updateDifficultySummaries(form) {
+  for (const node of form.querySelectorAll('[data-difficulty-summary]')) {
+    const subject = node.dataset.difficultySummary;
+    const level = form.querySelector(`input[name="${subject}-difficulty"]:checked`)?.value;
+    if (level) node.textContent = difficultyDescriptions[subject][level];
+  }
 }
 function settingsPanel(room) {
   const settings = state.settings;
-  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose the questions for the next round. Players can mix arithmetic, trig, and integration.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${durations.map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div>${topicList('arithmetic', arithmeticOptions, settings.arithmetic.operations)}</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP PRECALCULUS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div>${topicList('trig', trigOptions, settings.trig.functions)}<div class="trig-controls"><label>Answer format<select name="trig-format"><option value="frq" ${(settings.trig.format ?? 'frq') === 'frq' ? 'selected' : ''}>Type answer (FRQ)</option><option value="mcq" ${settings.trig.format === 'mcq' ? 'selected' : ''}>Four choices (MCQ)</option></select></label><label>Angle unit<select name="trig-unit"><option value="radians" ${(settings.trig.unit ?? 'radians') === 'radians' ? 'selected' : ''}>Radians</option><option value="degrees" ${settings.trig.unit === 'degrees' ? 'selected' : ''}>Degrees</option></select></label></div><p class="settings-note">Common unit-circle angles; asin, acos, and atan use principal values. In MCQ, a wrong choice skips the question.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP CALCULUS</span><h3>Definite integrals</h3></div>${difficultyControl('integration', settings.integration?.difficulty ?? 'easy')}</div>${topicList('integration', integrationOptions, settings.integration?.types ?? [])}<p class="settings-note">Definite integrals with short integer answers. Numeric uses the 2-interval trapezoidal rule.</p></div><div class="settings-actions"><button class="button secondary" type="submit">Save settings</button><button class="button primary" type="submit" data-action="save-start">Save & start round →</button></div></form></section>`;
+  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose the questions for the next round. Players can mix arithmetic, trig, and integration.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${durations.map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div>${topicList('arithmetic', arithmeticOptions, settings.arithmetic.operations)}</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP PRECALCULUS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div>${topicList('trig', trigOptions, settings.trig.functions)}<div class="trig-controls"><label>Answer format<select name="trig-format"><option value="frq" ${(settings.trig.format ?? 'frq') === 'frq' ? 'selected' : ''}>Type answer (FRQ)</option><option value="mcq" ${settings.trig.format === 'mcq' ? 'selected' : ''}>Four choices (MCQ)</option></select></label><label>Angle unit<select name="trig-unit"><option value="radians" ${(settings.trig.unit ?? 'radians') === 'radians' ? 'selected' : ''}>Radians</option><option value="degrees" ${settings.trig.unit === 'degrees' ? 'selected' : ''}>Degrees</option></select></label></div><p class="settings-note">Common unit-circle angles; asin, acos, and atan use principal values. In MCQ, a wrong choice skips the question.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP CALCULUS</span><h3>Definite integrals</h3></div>${difficultyControl('integration', settings.integration?.difficulty ?? 'easy')}</div>${topicList('integration', integrationOptions, settings.integration?.types ?? [])}<p class="settings-note">Definite integrals with short integer answers. Trig covers six power families by difficulty; numerical asks for trapezoid or midpoint error bounds. Parts, partial fractions, and inverse trig use compact fixed families.</p></div><div class="settings-actions"><button class="button secondary" type="submit">Save settings</button><button class="button primary" type="submit" data-action="save-start">Save & start round →</button></div></form></section>`;
 }
 function render() {
   if (!roomCode || !state) return home();
   const previousSettings = document.querySelector('#settings-form');
   const draftSettings = previousSettings ? new FormData(previousSettings) : null;
+  const familyGuideOpen = document.querySelector('.topic-explainer')?.open ?? false;
   const oldInput = document.querySelector('#answer');
   const oldValue = oldInput?.value ?? '';
   const oldIndex = oldInput?.dataset.index;
@@ -296,7 +338,7 @@ function render() {
   } else if (awaitingResults) {
     main = `<section class="play-card results-card sync-card"><div class="eyebrow">TIME’S UP</div><h2>Finalizing results…</h2><p>Scores are syncing with the server.</p></section>`;
   } else if ((isReady || isPlaying) && state.you) {
-    main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : ''}">${isReady ? '? + ? <span class="answer-prompt">= ?</span>' : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
+    main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : ''}">${isReady ? readyQuestion() : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}${isReady ? '' : '<div class="skip-row"><button class="skip-button" type="button" data-action="skip">Skip question <span>0 points →</span></button></div>'}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
   } else if (isReady || isPlaying) {
     main = `<section class="play-card spectator-card"><div class="eyebrow">${isReady ? 'GET READY' : 'SPECTATOR VIEW'}</div><h2>${isReady ? 'The round starts soon.' : "Game is live."}</h2><p>Everyone answers the same questions at their own pace.</p><div class="big-clock" data-clock>${clock()}</div></section>`;
   } else if (isResults) {
@@ -317,7 +359,7 @@ function render() {
     }
   }
   const settingsForm = document.querySelector('#settings-form');
-  if (settingsForm) syncSelectAll(settingsForm);
+  if (settingsForm) { syncSelectAll(settingsForm); updateDifficultySummaries(settingsForm); const guide = settingsForm.querySelector('.topic-explainer'); if (guide) guide.open = familyGuideOpen; }
   const input = document.querySelector('#answer');
   if (input) {
     if (oldIndex === input.dataset.index) input.value = oldValue;
@@ -413,7 +455,7 @@ document.addEventListener('submit', async event => {
 });
 async function checkAnswer() {
   const input = document.querySelector('#answer');
-  if (!input || state?.room.status !== 'playing' || !state.question) return;
+  if (!input || skipPending || state?.room.status !== 'playing' || !state.question) return;
   const answer = input.value.trim();
   if (!answer) return;
   const index = state.question.index, roundId = state.roundId;
@@ -432,7 +474,7 @@ async function checkAnswer() {
   }
 }
 async function chooseAnswer(choice) {
-  if (choicePending || state?.room.status !== 'playing' || !state.question?.choices) return;
+  if (choicePending || skipPending || state?.room.status !== 'playing' || !state.question?.choices) return;
   const index = state.question.index, roundId = state.roundId;
   choicePending = true;
   try {
@@ -442,6 +484,22 @@ async function chooseAnswer(choice) {
     if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
   } finally { choicePending = false; }
 }
+async function skipQuestion() {
+  if (skipPending || choicePending || state?.room.status !== 'playing' || !state.question) return;
+  const index = state.question.index, roundId = state.roundId;
+  skipPending = true;
+  const button = document.querySelector('[data-action="skip"]');
+  if (button) button.disabled = true;
+  try {
+    await request(`/api/rooms/${roomCode}/skip`, { token: token(), index, roundId });
+    lastAttemptedKey = '';
+  } catch (error) {
+    if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
+  } finally {
+    skipPending = false;
+    if (button?.isConnected) button.disabled = false;
+  }
+}
 document.addEventListener('input', event => { if (event.target.id === 'answer') checkAnswer(); });
 document.addEventListener('keydown', event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || !/^[1-4]$/.test(event.key) || event.target.closest('input, select, textarea')) return;
@@ -450,6 +508,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('change', event => {
   const form = event.target.closest('#settings-form');
   if (!form) return;
+  if (event.target.matches('input[type="radio"][name$="-difficulty"]')) updateDifficultySummaries(form);
   if (event.target.matches('[data-select-all]')) {
     for (const option of form.querySelectorAll(`input[name="${event.target.dataset.selectAll}"]`)) option.checked = event.target.checked;
   }
@@ -463,6 +522,7 @@ document.addEventListener('click', async event => {
   if (action === 'dismiss') { notice = ''; render(); }
   if (action === 'review') document.querySelector('#question-review')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   if (action === 'theme') setTheme(theme() === 'dark' ? 'light' : 'dark');
+  if (action === 'skip') skipQuestion();
   if (action === 'dismiss-rejoin') { rejoinDismissed = true; document.querySelector('#rejoin-root')?.replaceChildren(); }
   if (action === 'copy') { try { await navigator.clipboard.writeText(link(roomCode)); flash('Invite link copied.'); } catch { flash(link(roomCode)); } }
   if (action === 'settings') { settingsOpen = true; render(); }

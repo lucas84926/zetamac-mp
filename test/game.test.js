@@ -94,29 +94,67 @@ test('trig settings generate degrees, principal inverse values, and safe MCQ cho
   }
 });
 
-test('advanced definite integrals evaluate to their advertised short answers', () => {
+test('advanced integral templates have independently checked short answers', () => {
   const base = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } };
-  for (const type of ['substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig']) {
-    const settings = normalizeSettings({ ...base, integration: { types: [type], difficulty: 'hard' } });
-    for (let i = 0; i < 100; i++) {
-      const question = makeQuestion(settings);
-      const { math } = question;
-      assert.equal(math.kind, type);
-      assert.ok(Number.isInteger(question.answer) && question.answer >= 0 && question.answer <= 100);
-      assert.ok(answerMatches(String(question.answer), question.answer, 'integration'));
-      assert.equal(publicQuestion(question, i).answer, undefined);
-      let expected;
-      if (type === 'substitution') expected = math.k * ((math.upper ** math.power + 1) ** 2 - 1);
-      else if (type === 'parts') expected = math.k;
-      else if (type === 'trig') expected = math.upper === 'π' ? 2 * math.k : math.k;
-      else if (type === 'partialFractions') {
-        const f = x => x / ((x + 1) * (x + 2));
-        expected = 6 * math.k * (f(math.upper) - f(math.lower));
-      } else if (type === 'numeric') expected = (math.rule === 'simpson' ? 4 : 3) * math.a + 2 * math.b;
-      else expected = 4 * math.k / Math.PI * (Math.atan(math.upper) - Math.atan(math.lower));
-      assert.ok(Math.abs(question.answer - expected) < 1e-8, question.text);
+  const bound = value => ({ '−π/4': -Math.PI / 4, 'π/4': Math.PI / 4, 'π/2': Math.PI / 2, '3π/4': 3 * Math.PI / 4, 'ln 2': Math.log(2), e: Math.E })[value] ?? Number(value);
+  const trigValue = (fn, x) => ({ sin: Math.sin(x), cos: Math.cos(x), tan: Math.tan(x), cot: 1 / Math.tan(x), sec: 1 / Math.cos(x), csc: 1 / Math.sin(x) })[fn];
+  const integrand = (math, x) => {
+    if (math.kind === 'substitution') {
+      if (math.variant === 'affine') return math.power * math.k * (x + 1) ** (math.power - 1);
+      if (math.variant === 'sine') return math.power * math.k * Math.sin(x) ** (math.power - 1) * Math.cos(x);
+      if (math.variant === 'exponential') return 2 * math.k * Math.exp(x) * (Math.exp(x) + 1);
+      return 2 * math.power * math.k * x ** (math.power - 1) * (x ** math.power + 1);
+    }
+    if (math.kind === 'parts') return math.variant === 'logarithm' ? math.k * Math.log(x) : math.k * x * Math.exp(x);
+    if (math.kind === 'trig') return math.scale / (math.overPi ? Math.PI : 1) * math.terms.reduce((sum, term) => sum + term.coefficient * term.factors.reduce((product, [fn, power]) => product * trigValue(fn, x) ** power, 1), 0);
+    if (math.kind === 'partialFractions') return math.k + (math.profile === 1 ? (3 * x - 1) / ((x + 1) * (3 * x + 1)) : (4 * x - 2) / ((x + 1) * (4 * x + 1)));
+    return 4 * math.k / (Math.PI * (1 + x * x));
+  };
+  const simpson = (fn, a, b) => {
+    const n = 600, step = (b - a) / n;
+    let total = fn(a) + fn(b);
+    for (let i = 1; i < n; i++) total += (i % 2 ? 4 : 2) * fn(a + i * step);
+    return total * step / 3;
+  };
+  const families = { easy: new Set(), medium: new Set(), hard: new Set() };
+  const substitutionVariants = new Set(), errorRules = new Set(), partialProfiles = new Set();
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    for (const type of ['substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig']) {
+      const settings = normalizeSettings({ ...base, integration: { types: [type], difficulty } });
+      for (let i = 0; i < 120; i++) {
+        const question = makeQuestion(settings), { math } = question;
+        assert.equal(math.kind, type);
+        assert.ok(Number.isInteger(question.answer) && question.answer >= 0 && question.answer <= 100, question.text);
+        assert.ok(answerMatches(String(question.answer), question.answer, 'integration'));
+        assert.equal(publicQuestion(question, i).answer, undefined);
+        if (type === 'trig') {
+          families[difficulty].add(math.family);
+          assert.ok((difficulty === 'easy' ? [1, 3] : difficulty === 'medium' ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6]).includes(math.family));
+        }
+        if (type === 'substitution' && difficulty === 'hard') substitutionVariants.add(math.variant);
+        if (type === 'partialFractions') {
+          partialProfiles.add(math.profile);
+          assert.ok(math.profile === 1 || math.profile === 2);
+          assert.ok(!question.text.includes(')²'));
+        }
+        if (type === 'numeric') {
+          errorRules.add(math.rule);
+          const errorBound = math.K * (math.upper - math.lower) ** 3 / ((math.rule === 'trapezoid' ? 12 : 24) * math.intervals ** 2);
+          assert.ok(Math.abs(question.answer - errorBound) < 1e-8, question.text);
+          assert.ok(math.K >= (math.cubic ? 6 * math.a * math.upper : 2 * math.a));
+        } else {
+          const estimate = simpson(x => integrand(math, x), bound(math.lower), bound(math.upper));
+          assert.ok(Math.abs(question.answer - estimate) < 1e-6, `${question.text}: expected ${estimate}, got ${question.answer}`);
+        }
+      }
     }
   }
+  assert.deepEqual([...families.easy].sort(), [1, 3]);
+  assert.deepEqual([...families.medium].sort(), [1, 2, 3, 4]);
+  assert.deepEqual([...families.hard].sort(), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([...substitutionVariants].sort(), ['affine', 'exponential', 'power', 'sine']);
+  assert.deepEqual([...errorRules].sort(), ['midpoint', 'trapezoid']);
+  assert.deepEqual([...partialProfiles].sort(), [1, 2]);
 });
 
 test('settings require a question type and generate only selected topics', () => {

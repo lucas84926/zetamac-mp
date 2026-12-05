@@ -69,12 +69,25 @@ function ranking(room) {
   return [...room.players.values()].sort((a, b) => b.score - a.score || a.joinedAt - b.joinedAt)
     .map((p, i) => ({ id: p.id, name: p.name, score: p.score, rank: i + 1, connected: p.streams.size > 0 }));
 }
+function reviewRecords(room, player) {
+  if (!player || !room.game) return [];
+  const records = player.review ?? [];
+  if (room.status !== 'results' || !room.game.questions[player.index]) return records;
+  const timeTakenSeconds = Math.max(0, (room.game.endsAt - player.questionStartedAt) / 1000);
+  return [...records, { index: player.index, result: 'unanswered', timeTakenSeconds }];
+}
+function longestQuestion(records) {
+  const longest = records.reduce((best, record) => record.timeTakenSeconds > (best?.timeTakenSeconds ?? -1) ? record : best, null);
+  return longest ? { index: longest.index, timeTakenSeconds: longest.timeTakenSeconds } : null;
+}
 function roundSummary(room, player) {
   if (!room.game) return null;
   const participants = [...room.players.values()];
   const totalCorrect = participants.reduce((sum, item) => sum + item.score, 0);
   const bestScore = Math.max(0, ...participants.map(item => item.score));
   const lastCorrectTime = item => item.progress?.at(-1)?.[0] ?? 0;
+  const longestByPlayer = room.status === 'results' ? participants.map(item => ({ id: item.id, name: item.name, ...longestQuestion(reviewRecords(room, item)) })) : null;
+  const roomLongestQuestion = longestByPlayer?.reduce((best, item) => item.timeTakenSeconds > (best?.timeTakenSeconds ?? -1) ? item : best, null) ?? null;
   return {
     winners: bestScore > 0 ? participants.filter(item => item.score === bestScore).map(item => ({ id: item.id, name: item.name, score: item.score })) : [],
     bestScore,
@@ -83,6 +96,9 @@ function roundSummary(room, player) {
     averageScore: participants.length ? totalCorrect / participants.length : 0,
     averageSecondsPerCorrect: totalCorrect ? participants.reduce((sum, item) => sum + lastCorrectTime(item), 0) / totalCorrect : null,
     yourAverageSecondsPerCorrect: player?.score ? lastCorrectTime(player) / player.score : null,
+    yourLongestQuestion: player && room.status === 'results' ? longestQuestion(reviewRecords(room, player)) : null,
+    roomLongestQuestion,
+    longestByPlayer,
   };
 }
 function roundReview(room, player) {
@@ -92,14 +108,12 @@ function roundReview(room, player) {
     return {
       ...publicQuestion(question, record.index),
       result: record.result,
-      selected: record.result === 'unanswered' ? null : question.choices ? question.choices[record.choice] : record.answer,
+      selected: record.result === 'unanswered' || record.result === 'skipped' ? null : question.choices ? question.choices[record.choice] : record.answer,
       correctAnswer: question.answerLabel ?? String(question.answer),
       timeTakenSeconds: record.timeTakenSeconds ?? null,
     };
   };
-  const review = player.review.map(entry);
-  if (room.game.questions[player.index]) review.push(entry({ index: player.index, result: 'unanswered' }));
-  return review;
+  return reviewRecords(room, player).map(entry);
 }
 function snapshot(room, player) {
   const game = room.game;
@@ -256,7 +270,7 @@ export async function route(req, res) {
     rooms.set(room.code, room);
     return json(res, 201, { code: room.code, token: player.token });
   }
-  const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|events|start|answer|settings|close|leave))?$/);
+  const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|events|start|answer|skip|settings|close|leave))?$/);
   if (!match) return fail(res, 404, 'Not found.');
   const room = rooms.get(match[1]);
   if (!room) return fail(res, 404, 'Room not found or expired.');
@@ -293,7 +307,7 @@ export async function route(req, res) {
     });
     return;
   }
-  if (req.method === 'POST' && ['start', 'answer', 'settings', 'close', 'leave'].includes(action)) {
+  if (req.method === 'POST' && ['start', 'answer', 'skip', 'settings', 'close', 'leave'].includes(action)) {
     const data = await body(req);
     const player = findPlayer(room, data.token);
     if (!player) return fail(res, 403, 'Join this room first.');
@@ -346,9 +360,10 @@ export async function route(req, res) {
     if (Date.now() >= room.game.endsAt) { finish(room); return fail(res, 409, 'Time is up.'); }
     if (data.roundId !== room.game.id || data.index !== player.index) return fail(res, 409, 'Question changed.');
     const question = room.game.questions[player.index];
+    const skip = action === 'skip';
     const multipleChoice = question.topic === 'trig' && Array.isArray(question.choices);
-    if (multipleChoice && (!Number.isInteger(data.choice) || data.choice < 0 || data.choice >= question.choices.length)) return fail(res, 400, 'Choose one of the answers.');
-    const correct = multipleChoice
+    if (!skip && multipleChoice && (!Number.isInteger(data.choice) || data.choice < 0 || data.choice >= question.choices.length)) return fail(res, 400, 'Choose one of the answers.');
+    const correct = skip ? false : multipleChoice
       ? data.choice === question.choiceIndex
       : answerMatches(data.answer, question.answer, question.topic);
     const answeredAt = Date.now();
@@ -358,14 +373,15 @@ export async function route(req, res) {
       player.score++;
       player.progress.push([seconds, player.score]);
     }
-    if (correct || multipleChoice) {
-      player.review.push({ index: player.index, result: correct ? 'correct' : 'incorrect', choice: multipleChoice ? data.choice : undefined, answer: multipleChoice ? undefined : data.answer.trim(), timeTakenSeconds });
+    if (correct || multipleChoice || skip) {
+      player.review.push({ index: player.index, result: skip ? 'skipped' : correct ? 'correct' : 'incorrect', choice: multipleChoice && !skip ? data.choice : undefined, answer: !multipleChoice && !skip ? data.answer.trim() : undefined, timeTakenSeconds });
       player.index++;
       player.questionStartedAt = answeredAt;
+      if (!room.game.questions[player.index]) room.game.questions[player.index] = makeQuestion(room.settings);
     }
     room.lastActivity = answeredAt;
-    if (correct || multipleChoice) broadcast(room);
-    return json(res, 200, { correct, ...(multipleChoice ? { skipped: !correct } : {}) });
+    if (correct || multipleChoice || skip) broadcast(room);
+    return json(res, 200, skip ? { skipped: true } : { correct, ...(multipleChoice ? { skipped: !correct } : {}) });
   }
   return fail(res, 404, 'Not found.');
 }

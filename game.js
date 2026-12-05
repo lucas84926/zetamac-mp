@@ -110,7 +110,7 @@ function trigQuestion(fn, difficulty, format = 'frq', unit = 'radians') {
 }
 
 function integrationQuestion(type, difficulty) {
-  if (!['constant', 'linear', 'quadratic'].includes(type)) return advancedIntegrationQuestion(type);
+  if (!['constant', 'linear', 'quadratic'].includes(type)) return advancedIntegrationQuestion(type, difficulty);
   let question;
   do {
     const maxUpper = difficulty === 'easy' ? 3 : difficulty === 'medium' ? 4 : 5;
@@ -130,17 +130,106 @@ function integrationQuestion(type, difficulty) {
   return question;
 }
 
-function advancedIntegrationQuestion(type) {
+function trigPowerQuestion(difficulty, k) {
+  const choose = items => items[randomInt(items.length)];
+  const family = choose(difficulty === 'easy' ? [1, 3] : difficulty === 'medium' ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6]);
+  let lower = 0, upper = 'π/2', scale, overPi = false, terms, answer;
+  if (family === 1) {
+    const fn = choose(['sin', 'cos']), power = choose([3, 5]);
+    scale = (power === 3 ? 3 : 15) * k;
+    terms = [{ coefficient: 1, factors: [[fn, power]] }];
+    answer = (power === 3 ? 2 : 8) * k;
+  } else if (family === 2) {
+    const fn = choose(['sin', 'cos']), power = choose([2, 4]);
+    scale = (power === 2 ? 4 : 16) * k; overPi = true;
+    terms = [{ coefficient: 1, factors: [[fn, power]] }];
+    answer = (power === 2 ? 1 : 3) * k;
+  } else if (family === 3) {
+    const oddFn = choose(['sin', 'cos']);
+    const oddPower = choose([1, 3]);
+    scale = (oddPower === 1 ? 3 : 15) * k;
+    terms = [{ coefficient: 1, factors: [[oddFn, oddPower], [oddFn === 'sin' ? 'cos' : 'sin', 2]] }];
+    answer = (oddPower === 1 ? 1 : 2) * k;
+  } else if (family === 4) {
+    const secondPower = choose([2, 4]);
+    scale = (secondPower === 2 ? 16 : 32) * k; overPi = true;
+    terms = [{ coefficient: 1, factors: [['sin', 2], ['cos', secondPower]] }];
+    answer = k;
+  } else if (family === 5) {
+    const fn = choose(['tan', 'cot']);
+    const high = choose([3, 5]);
+    if (randomInt(3) === 0) {
+      if (fn === 'tan') { lower = '−π/4'; upper = 'π/4'; }
+      else { lower = 'π/4'; upper = '3π/4'; }
+      scale = k;
+      terms = [{ coefficient: 1, factors: [[fn, high]] }];
+      answer = 0;
+    } else {
+      if (fn === 'tan') upper = 'π/4';
+      else { lower = 'π/4'; upper = 'π/2'; }
+      scale = (high === 3 ? 2 : 4) * k;
+      terms = high === 3
+        ? [{ coefficient: 1, factors: [[fn, 3]] }, { coefficient: 1, factors: [[fn, 1]] }]
+        : [{ coefficient: 1, factors: [[fn, 5]] }, { coefficient: 2, factors: [[fn, 3]] }, { coefficient: 1, factors: [[fn, 1]] }];
+      answer = (high === 3 ? 1 : 3) * k;
+    }
+  } else {
+    const fn = choose(['tan', 'cot']), companion = fn === 'tan' ? 'sec' : 'csc';
+    if (fn === 'tan') upper = 'π/4';
+    else { lower = 'π/4'; upper = 'π/2'; }
+    const m = choose([1, 2]), n = choose([2, 4]);
+    scale = (n === 2 ? m + 1 : m === 1 ? 4 : 15) * k;
+    terms = [{ coefficient: 1, factors: [[fn, m], [companion, n]] }];
+    answer = (n === 2 ? 1 : m === 1 ? 3 : 8) * k;
+  }
+  const powers = terms.map(term => `${term.coefficient === 1 ? '' : term.coefficient}${term.factors.map(([fn, power]) => `${fn}${power === 1 ? '' : `^${power}`}(x)`).join('')}`).join(' + ');
+  const integrand = `${overPi ? `${scale}/π` : scale}${terms.length > 1 ? `(${powers})` : powers}`;
+  return { text: `∫_${lower}^${upper} ${integrand} dx`, math: { kind: 'trig', family, lower, upper, scale, overPi, terms }, answer, topic: 'integration' };
+}
+
+function numericErrorQuestion(difficulty, k) {
+  const cubic = difficulty === 'hard' && randomInt(3) === 0;
+  const upper = cubic ? 2 : difficulty === 'easy' ? 2 : [1, 2, 3, 4][randomInt(difficulty === 'medium' ? 3 : 4)];
+  const intervals = cubic ? 2 : upper;
+  const a = cubic ? k : 12 * k / upper;
+  const b = randomInt(0, 4), c = randomInt(0, 5);
+  const K = cubic ? 12 * a : 2 * a;
+  const rule = randomInt(2) ? 'trapezoid' : 'midpoint';
+  const answer = rule === 'trapezoid' ? 2 * k : k;
+  const functionText = `${a}x${cubic ? '³' : '²'}${b ? ` + ${b === 1 ? '' : b}x` : ''}${c ? ` + ${c}` : ''}`;
+  return { text: `${rule} error bound for f(x)=${functionText} on [0,${upper}], n=${intervals}, K=${K}`, math: { kind: 'numeric', lower: 0, upper, intervals, rule, a, b, c, cubic, K }, answer, topic: 'integration' };
+}
+
+function advancedIntegrationQuestion(type, difficulty) {
   const k = randomInt(1, 5);
   const coefficient = value => value === 1 ? '' : value;
   let lower = 0, upper = 1, integrand, answer, math = { kind: type, k };
   if (type === 'substitution') {
-    const power = randomInt(2) ? 2 : 3;
-    const n = power === 3 ? 1 : randomInt(1, 3);
-    upper = n;
-    integrand = `${2 * power * k}${power === 2 ? 'x' : 'x²'}(x${power === 2 ? '²' : '³'} + 1)`;
-    answer = k * ((n ** power + 1) ** 2 - 1);
-    math.power = power;
+    const variants = difficulty === 'easy' ? ['power', 'affine'] : difficulty === 'medium' ? ['power', 'affine', 'sine'] : ['power', 'affine', 'sine', 'exponential'];
+    const variant = variants[randomInt(variants.length)];
+    math.variant = variant;
+    if (variant === 'power') {
+      const power = randomInt(2) ? 2 : 3;
+      upper = power === 3 ? 1 : randomInt(1, 3);
+      integrand = `${2 * power * k}${power === 2 ? 'x' : 'x²'}(x${power === 2 ? '²' : '³'} + 1)`;
+      answer = k * ((upper ** power + 1) ** 2 - 1);
+      math.power = power;
+    } else if (variant === 'affine') {
+      const power = randomInt(2) ? 2 : 3;
+      integrand = `${power * k}(x + 1)${power === 2 ? '' : '²'}`;
+      answer = k * (2 ** power - 1);
+      math.power = power;
+    } else if (variant === 'sine') {
+      const power = randomInt(2) ? 2 : 3;
+      upper = 'π/2';
+      integrand = `${power * k}sin${power === 2 ? '' : '²'}(x)cos(x)`;
+      answer = k;
+      math.power = power;
+    } else {
+      upper = 'ln 2';
+      integrand = `${2 * k}eˣ(eˣ + 1)`;
+      answer = 5 * k;
+    }
   } else if (type === 'parts') {
     const variant = randomInt(2) ? 'exponential' : 'logarithm';
     if (variant === 'logarithm') { lower = 1; upper = 'e'; }
@@ -148,28 +237,20 @@ function advancedIntegrationQuestion(type) {
     answer = k;
     math.variant = variant;
   } else if (type === 'trig') {
-    const variant = randomInt(2) ? 'sin' : 'cos';
-    upper = variant === 'sin' && randomInt(2) ? 'π' : 'π/2';
-    integrand = `${coefficient(k)}${variant}(x)`;
-    answer = upper === 'π' ? 2 * k : k;
-    math.variant = variant;
+    return trigPowerQuestion(difficulty, k);
   } else if (type === 'partialFractions') {
-    upper = randomInt(1, 3);
-    integrand = `${6 * k}(2 − x²)/((x + 1)²(x + 2)²)`;
-    answer = k;
+    const profile = difficulty === 'easy' ? 1 : randomInt(1, 3);
+    upper = profile;
+    integrand = profile === 1 ? `${k} + (3x − 1)/((x + 1)(3x + 1))` : `${k} + (4x − 2)/((x + 1)(4x + 1))`;
+    answer = k * upper;
+    math.profile = profile;
   } else if (type === 'numeric') {
-    upper = 2;
-    const a = randomInt(1, 5), b = randomInt(1, 6);
-    const rule = randomInt(2) ? 'trapezoidal' : 'simpson';
-    integrand = `${coefficient(a)}x${rule === 'trapezoidal' ? '²' : '³'} + ${b}`;
-    answer = (rule === 'trapezoidal' ? 3 : 4) * a + 2 * b;
-    math = { kind: type, a, b, rule, intervals: 2 };
+    return numericErrorQuestion(difficulty, k);
   } else {
     integrand = `${4 * k}/(π(1 + x²))`;
     answer = k;
   }
-  const prefix = type === 'numeric' ? `${math.rule === 'simpson' ? 'Simpson' : 'Trapezoidal'} rule, n=2: ` : '';
-  return { text: `${prefix}∫_${lower}^${upper} ${integrand} dx`, math: { lower, upper, ...math }, answer, topic: 'integration' };
+  return { text: `∫_${lower}^${upper} ${integrand} dx`, math: { lower, upper, ...math }, answer, topic: 'integration' };
 }
 
 export function makeQuestion(settings = defaultSettings) {

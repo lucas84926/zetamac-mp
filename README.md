@@ -28,7 +28,8 @@ npm test
 - Five-second ready countdown with the play layout visible before answers open.
 - Live progress graph with time on the horizontal axis and solved problems on the vertical axis; an enlarged recap appears after the round.
 - Results show the winner, average score, total correct answers, and average pace. A player's pace is the time through their last correct answer divided by their correct answers; it is blank when they solved none.
-- After each round, players get a link to review their own answered and unanswered questions, including their MCQ choice, the correct answer, and time spent on each answered question. Answers are revealed only in results and are not sent to spectators.
+- Players can skip their current question for zero points without affecting anyone else's place. After each round, they can review answered, skipped, and unanswered questions, including MCQ choices, correct answers, and time spent. Slower questions are highlighted. Answers are revealed only in results and are not sent to spectators.
+- Results show each player's longest question time and question number, plus the room's longest. The current unanswered question counts time through the round deadline.
 - Free-response answers are checked while typing; Enter remains optional. Trig can instead use four-choice MCQ with number-key shortcuts. One wrong MCQ choice skips the question without a point; a brief overlay shows whether the choice was correct.
 - Host settings between rounds for duration, room visibility, arithmetic topics, unit-circle trig functions, and an Integration Bee of short definite integrals. Each topic has its own difficulty.
 - Players can leave, and hosts can end a room at any time. Both actions ask for confirmation.
@@ -42,7 +43,9 @@ The prototype uses Node's built-in HTTP server, plain browser JavaScript, and no
 
 Arithmetic answers are whole numbers. Trig can use radians or degrees. For free response, answers can use expressions such as `1/2`, `sqrt(2)/2`, `√3/2`, `pi/6`, `2pi/3`, and parentheses; decimal equivalents also work. Degree answers can be typed as `30` or `30°`. Undefined trig values are skipped. Inverse trig includes asin, acos, and atan with principal-value answers. The host chooses MCQ or free response for all trig questions in a round; new rooms default to MCQ. MCQ uses keys 1–4 or clicks; a wrong choice advances with no point.
 
-Integration Bee offers constant, linear, and quadratic polynomials, plus substitution, integration by parts, trig integrals, partial fractions, numerical rules, and an inverse-trig antiderivative. The numerical topic explicitly asks for the two-interval trapezoidal or Simpson rule. Polynomial difficulty controls bounds and coefficient sizes; the advanced types use small fixed families. Every integral is definite and has an exact integer answer from 0 through 100, entered as a whole number. All questions use browser-native MathML without a network dependency. Each topic group has a Select all checkbox in the host settings.
+Integration Bee offers constant, linear, and quadratic polynomials, plus substitution, integration by parts, six trig-power families, partial fractions with distinct linear factors, trapezoid and midpoint error bounds, and an inverse-trig antiderivative. Difficulty changes polynomial bounds, u-substitution variants, trig-power families, and numerical error examples; the host controls show a short description for each level. Every integral has an exact integer answer from 0 through 100, entered as a whole number. The partial-fraction examples include a constant term so the definite result stays an integer. Questions use browser-native MathML with a bundled math font. Each topic group has a Select all checkbox in the host settings.
+
+Numerical error questions give a bound `K` for `|f″(x)|` and ask for the composite trapezoid bound `K(b−a)³/(12n²)` or midpoint bound `K(b−a)³/(24n²)`. These are bounds, not necessarily the actual error.
 
 ## Arithmetic difficulty
 

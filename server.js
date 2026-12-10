@@ -108,7 +108,7 @@ function roundReview(room, player) {
     return {
       ...publicQuestion(question, record.index),
       result: record.result,
-      selected: record.result === 'unanswered' || record.result === 'skipped' ? null : question.choices ? question.choices[record.choice] : record.answer,
+      selected: record.result === 'unanswered' ? null : question.choices ? question.choices[record.choice] : record.answer,
       correctAnswer: question.answerLabel ?? String(question.answer),
       timeTakenSeconds: record.timeTakenSeconds ?? null,
     };
@@ -270,7 +270,7 @@ export async function route(req, res) {
     rooms.set(room.code, room);
     return json(res, 201, { code: room.code, token: player.token });
   }
-  const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|events|start|answer|skip|settings|close|leave))?$/);
+  const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|events|start|answer|settings|close|leave))?$/);
   if (!match) return fail(res, 404, 'Not found.');
   const room = rooms.get(match[1]);
   if (!room) return fail(res, 404, 'Room not found or expired.');
@@ -307,7 +307,7 @@ export async function route(req, res) {
     });
     return;
   }
-  if (req.method === 'POST' && ['start', 'answer', 'skip', 'settings', 'close', 'leave'].includes(action)) {
+  if (req.method === 'POST' && ['start', 'answer', 'settings', 'close', 'leave'].includes(action)) {
     const data = await body(req);
     const player = findPlayer(room, data.token);
     if (!player) return fail(res, 403, 'Join this room first.');
@@ -360,10 +360,9 @@ export async function route(req, res) {
     if (Date.now() >= room.game.endsAt) { finish(room); return fail(res, 409, 'Time is up.'); }
     if (data.roundId !== room.game.id || data.index !== player.index) return fail(res, 409, 'Question changed.');
     const question = room.game.questions[player.index];
-    const skip = action === 'skip';
     const multipleChoice = question.topic === 'trig' && Array.isArray(question.choices);
-    if (!skip && multipleChoice && (!Number.isInteger(data.choice) || data.choice < 0 || data.choice >= question.choices.length)) return fail(res, 400, 'Choose one of the answers.');
-    const correct = skip ? false : multipleChoice
+    if (multipleChoice && (!Number.isInteger(data.choice) || data.choice < 0 || data.choice >= question.choices.length)) return fail(res, 400, 'Choose one of the answers.');
+    const correct = multipleChoice
       ? data.choice === question.choiceIndex
       : answerMatches(data.answer, question.answer, question.topic);
     const answeredAt = Date.now();
@@ -373,15 +372,15 @@ export async function route(req, res) {
       player.score++;
       player.progress.push([seconds, player.score]);
     }
-    if (correct || multipleChoice || skip) {
-      player.review.push({ index: player.index, result: skip ? 'skipped' : correct ? 'correct' : 'incorrect', choice: multipleChoice && !skip ? data.choice : undefined, answer: !multipleChoice && !skip ? data.answer.trim() : undefined, timeTakenSeconds });
+    if (correct || multipleChoice) {
+      player.review.push({ index: player.index, result: correct ? 'correct' : 'incorrect', choice: multipleChoice ? data.choice : undefined, answer: multipleChoice ? undefined : data.answer.trim(), timeTakenSeconds });
       player.index++;
       player.questionStartedAt = answeredAt;
       if (!room.game.questions[player.index]) room.game.questions[player.index] = makeQuestion(room.settings);
     }
     room.lastActivity = answeredAt;
-    if (correct || multipleChoice || skip) broadcast(room);
-    return json(res, 200, skip ? { skipped: true } : { correct, ...(multipleChoice ? { skipped: !correct } : {}) });
+    if (correct || multipleChoice) broadcast(room);
+    return json(res, 200, { correct, ...(multipleChoice ? { skipped: !correct } : {}) });
   }
   return fail(res, 404, 'Not found.');
 }

@@ -96,14 +96,19 @@ test('trig settings generate degrees, principal inverse values, and safe MCQ cho
 
 test('advanced integral templates have independently checked short answers', () => {
   const base = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } };
-  const bound = value => ({ '−π/4': -Math.PI / 4, 'π/4': Math.PI / 4, 'π/2': Math.PI / 2, '3π/4': 3 * Math.PI / 4, 'ln 2': Math.log(2), e: Math.E })[value] ?? Number(value);
+  const bound = value => ({ '−π/4': -Math.PI / 4, '3π/4': 3 * Math.PI / 4, 'ln 2': Math.log(2), e: Math.E })[value] ?? (/^π\/(\d+)$/.test(value) ? Math.PI / Number(value.slice(2)) : Number(value));
   const trigValue = (fn, x) => ({ sin: Math.sin(x), cos: Math.cos(x), tan: Math.tan(x), cot: 1 / Math.tan(x), sec: 1 / Math.cos(x), csc: 1 / Math.sin(x) })[fn];
   const integrand = (math, x) => {
     if (math.kind === 'substitution') {
-      if (math.variant === 'affine') return math.power * math.k * (x + 1) ** (math.power - 1);
-      if (math.variant === 'sine') return math.power * math.k * Math.sin(x) ** (math.power - 1) * Math.cos(x);
-      if (math.variant === 'exponential') return 2 * math.k * Math.exp(x) * (Math.exp(x) + 1);
-      return 2 * math.power * math.k * x ** (math.power - 1) * (x ** math.power + 1);
+      if (math.variant === 'power') return math.outerPower * math.power * math.k * x ** (math.power - 1) * (x ** math.power + math.offset) ** (math.outerPower - 1);
+      if (math.variant === 'affine') return math.outerPower * math.slope * math.k * (math.slope * x + math.offset) ** (math.outerPower - 1);
+      if (math.variant === 'trigPower') {
+        const angle = math.frequency * x;
+        return math.frequency * math.power * math.k * (math.fn === 'sin' ? Math.cos(angle) * Math.sin(angle) ** (math.power - 1) : Math.sin(angle) * Math.cos(angle) ** (math.power - 1));
+      }
+      if (math.variant === 'trigComposite') return math.frequency * math.power * math.k * Math.cos(math.frequency * x) * (1 + Math.sin(math.frequency * x)) ** (math.power - 1);
+      if (math.variant === 'trigShifted') return math.frequency * math.power * 2 ** math.power * math.k * Math.cos(math.frequency * x + Math.PI / 6) * Math.sin(math.frequency * x + Math.PI / 6) ** (math.power - 1);
+      return math.power * math.k * Math.exp(x) * (Math.exp(x) + 1) ** (math.power - 1);
     }
     if (math.kind === 'parts') return math.variant === 'logarithm' ? math.k * Math.log(x) : math.k * x * Math.exp(x);
     if (math.kind === 'trig') return math.scale / (math.overPi ? Math.PI : 1) * math.terms.reduce((sum, term) => sum + term.coefficient * term.factors.reduce((product, [fn, power]) => product * trigValue(fn, x) ** power, 1), 0);
@@ -118,6 +123,7 @@ test('advanced integral templates have independently checked short answers', () 
   };
   const families = { easy: new Set(), medium: new Set(), hard: new Set() };
   const substitutionVariants = new Set(), errorRules = new Set(), partialProfiles = new Set();
+  let scaledSin3Seen = false;
   for (const difficulty of ['easy', 'medium', 'hard']) {
     for (const type of ['substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig']) {
       const settings = normalizeSettings({ ...base, integration: { types: [type], difficulty } });
@@ -131,7 +137,14 @@ test('advanced integral templates have independently checked short answers', () 
           families[difficulty].add(math.family);
           assert.ok((difficulty === 'easy' ? [1, 3] : difficulty === 'medium' ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6]).includes(math.family));
         }
-        if (type === 'substitution' && difficulty === 'hard') substitutionVariants.add(math.variant);
+        if (type === 'substitution') {
+          if (difficulty === 'hard') substitutionVariants.add(math.variant);
+          if (math.frequency === 3 && question.text.includes('sin(3x)')) scaledSin3Seen = true;
+          if (difficulty === 'easy') assert.ok(['power', 'affine'].includes(math.variant));
+          if (difficulty === 'medium') assert.ok(['power', 'affine', 'trigPower', 'trigComposite'].includes(math.variant));
+          if (difficulty === 'hard' && ['power', 'affine'].includes(math.variant)) assert.equal(math.outerPower, 3);
+          if (difficulty === 'hard' && ['trigComposite', 'trigShifted', 'exponential'].includes(math.variant)) assert.equal(math.power, 3);
+        }
         if (type === 'partialFractions') {
           partialProfiles.add(math.profile);
           assert.ok(math.profile === 1 || math.profile === 2);
@@ -152,7 +165,8 @@ test('advanced integral templates have independently checked short answers', () 
   assert.deepEqual([...families.easy].sort(), [1, 3]);
   assert.deepEqual([...families.medium].sort(), [1, 2, 3, 4]);
   assert.deepEqual([...families.hard].sort(), [1, 2, 3, 4, 5, 6]);
-  assert.deepEqual([...substitutionVariants].sort(), ['affine', 'exponential', 'power', 'sine']);
+  assert.deepEqual([...substitutionVariants].sort(), ['affine', 'exponential', 'power', 'trigComposite', 'trigPower', 'trigShifted']);
+  assert.equal(scaledSin3Seen, true);
   assert.deepEqual([...errorRules].sort(), ['midpoint', 'trapezoid']);
   assert.deepEqual([...partialProfiles].sort(), [1, 2]);
 });

@@ -200,36 +200,78 @@ function numericErrorQuestion(difficulty, k) {
   return { text: `${rule} error bound for f(x)=${functionText} on [0,${upper}], n=${intervals}, K=${K}`, math: { kind: 'numeric', lower: 0, upper, intervals, rule, a, b, c, cubic, K }, answer, topic: 'integration' };
 }
 
+function substitutionQuestion(difficulty, k) {
+  const pools = {
+    easy: ['power', 'affine'],
+    medium: ['power', 'affine', 'trigPower', 'trigComposite'],
+    hard: ['power', 'affine', 'trigPower', 'trigComposite', 'trigShifted', 'exponential'],
+  };
+  const choose = values => values[randomInt(values.length)];
+  const variant = choose(pools[difficulty]);
+  let lower = 0, upper = 1, integrand, answer;
+  const math = { kind: 'substitution', variant, k };
+  if (variant === 'power') {
+    const candidates = [];
+    for (const power of [2, 3]) for (const offset of difficulty === 'easy' ? [1] : [1, 2]) {
+      for (const outerPower of difficulty === 'easy' ? [2] : difficulty === 'hard' ? [3] : [2, 3]) for (const end of [1, 2]) {
+        const value = k * ((end ** power + offset) ** outerPower - offset ** outerPower);
+        if (value <= 100) candidates.push({ power, offset, outerPower, end, value });
+      }
+    }
+    const selected = choose(candidates);
+    ({ power: math.power, offset: math.offset, outerPower: math.outerPower, end: upper, value: answer } = selected);
+    const inner = `x^${math.power} + ${math.offset}`;
+    integrand = `${math.outerPower * math.power * k}x${math.power === 2 ? '' : '^2'}(${inner})${math.outerPower === 2 ? '' : '^2'}`;
+  } else if (variant === 'affine') {
+    const candidates = [];
+    for (const slope of difficulty === 'easy' ? [1] : [2, 3]) for (const offset of difficulty === 'easy' ? [1] : [1, 2]) {
+      for (const outerPower of difficulty === 'hard' ? [3] : [2, 3]) for (const end of difficulty === 'easy' ? [1] : [1, 2]) {
+        const value = k * ((slope * end + offset) ** outerPower - offset ** outerPower);
+        if (value <= 100) candidates.push({ slope, offset, outerPower, end, value });
+      }
+    }
+    const selected = choose(candidates);
+    ({ slope: math.slope, offset: math.offset, outerPower: math.outerPower, end: upper, value: answer } = selected);
+    integrand = `${math.outerPower * math.slope * k}(${math.slope === 1 ? '' : math.slope}x + ${math.offset})${math.outerPower === 2 ? '' : '^2'}`;
+  } else if (variant === 'trigPower') {
+    const frequency = choose(difficulty === 'medium' ? [2, 3] : [2, 3, 4]);
+    const power = choose(difficulty === 'medium' ? [2, 3] : [3, 4, 5]);
+    const fn = choose(['sin', 'cos']);
+    upper = `π/${2 * frequency}`;
+    integrand = `${frequency * power * k}${fn === 'sin' ? 'cos' : 'sin'}(${frequency}x)${fn}${power === 2 ? '' : `^${power - 1}`}(${frequency}x)`;
+    answer = k;
+    Object.assign(math, { frequency, power, fn });
+  } else if (variant === 'trigComposite') {
+    const frequency = choose(difficulty === 'medium' ? [2, 3] : [2, 3, 4]);
+    const power = difficulty === 'hard' ? 3 : choose([2, 3]);
+    upper = `π/${2 * frequency}`;
+    integrand = `${frequency * power * k}cos(${frequency}x)(1 + sin(${frequency}x))${power === 2 ? '' : '^2'}`;
+    answer = k * (2 ** power - 1);
+    Object.assign(math, { frequency, power });
+  } else if (variant === 'trigShifted') {
+    const frequency = choose([2, 3]);
+    const power = 3;
+    const factor = 2 ** power;
+    upper = `π/${3 * frequency}`;
+    integrand = `${frequency * power * factor * k}cos(${frequency}x + π/6)sin${power === 2 ? '' : `^${power - 1}`}(${frequency}x + π/6)`;
+    answer = k * (factor - 1);
+    Object.assign(math, { frequency, power });
+  } else {
+    const power = 3;
+    upper = 'ln 2';
+    integrand = `${power * k}e^x(e^x + 1)${power === 2 ? '' : '^2'}`;
+    answer = k * (3 ** power - 2 ** power);
+    math.power = power;
+  }
+  return { text: `∫_${lower}^${upper} ${integrand} dx`, math: { lower, upper, ...math }, answer, topic: 'integration' };
+}
+
 function advancedIntegrationQuestion(type, difficulty) {
-  const k = randomInt(1, 5);
+  const k = type === 'substitution' && difficulty === 'hard' ? randomInt(1, 4) : randomInt(1, 5);
   const coefficient = value => value === 1 ? '' : value;
   let lower = 0, upper = 1, integrand, answer, math = { kind: type, k };
   if (type === 'substitution') {
-    const variants = difficulty === 'easy' ? ['power', 'affine'] : difficulty === 'medium' ? ['power', 'affine', 'sine'] : ['power', 'affine', 'sine', 'exponential'];
-    const variant = variants[randomInt(variants.length)];
-    math.variant = variant;
-    if (variant === 'power') {
-      const power = randomInt(2) ? 2 : 3;
-      upper = power === 3 ? 1 : randomInt(1, 3);
-      integrand = `${2 * power * k}${power === 2 ? 'x' : 'x²'}(x${power === 2 ? '²' : '³'} + 1)`;
-      answer = k * ((upper ** power + 1) ** 2 - 1);
-      math.power = power;
-    } else if (variant === 'affine') {
-      const power = randomInt(2) ? 2 : 3;
-      integrand = `${power * k}(x + 1)${power === 2 ? '' : '²'}`;
-      answer = k * (2 ** power - 1);
-      math.power = power;
-    } else if (variant === 'sine') {
-      const power = randomInt(2) ? 2 : 3;
-      upper = 'π/2';
-      integrand = `${power * k}sin${power === 2 ? '' : '²'}(x)cos(x)`;
-      answer = k;
-      math.power = power;
-    } else {
-      upper = 'ln 2';
-      integrand = `${2 * k}eˣ(eˣ + 1)`;
-      answer = 5 * k;
-    }
+    return substitutionQuestion(difficulty, k);
   } else if (type === 'parts') {
     const variant = randomInt(2) ? 'exponential' : 'logarithm';
     if (variant === 'logarithm') { lower = 1; upper = 'e'; }

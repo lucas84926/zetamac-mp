@@ -8,7 +8,6 @@ let notice = '';
 let settingsOpen = false;
 let lastAttemptedKey = '';
 let choicePending = false;
-let skipPending = false;
 let choiceFeedback = null;
 let rejoinDismissed = false;
 let phaseRefreshInFlight = false;
@@ -161,7 +160,7 @@ function resultSummary() {
   const allLongest = summary?.longestByPlayer?.length > 1 ? `<details class="longest-details" ${summary.longestByPlayer.length <= 4 ? 'open' : ''}><summary>All players’ longest questions</summary><div>${summary.longestByPlayer.map(item => `<div><span>${escape(item.name)}</span><strong>${longest(item)}</strong></div>`).join('')}</div></details>` : '';
   const tiedNames = winners.length > 2 ? `<p class="result-tie">${escape(winners.map(item => item.name).join(', '))}</p>` : '';
   const reviewNudge = state.you && state.review?.length ? '<button class="review-nudge" type="button" data-action="review">Your question review is below <span aria-hidden="true">↓</span></button>' : '';
-  return `<div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}<div class="result-stats">${stats.map(([label, value]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>${longestHighlights}${allLongest}${reviewNudge}<p class="result-note">Pace = time through the last correct answer ÷ correct answers. Longest times include skipped and unanswered questions.</p>`;
+  return `<div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}<div class="result-stats">${stats.map(([label, value]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>${longestHighlights}${allLongest}${reviewNudge}<p class="result-note">Pace = time through the last correct answer ÷ correct answers. Longest times include unanswered questions.</p>`;
 }
 function reviewCard() {
   const entries = state.review ?? [];
@@ -174,9 +173,9 @@ function reviewCard() {
   if (!slowIndexes.size && times.at(-1) >= 5) slowIndexes.add(entries.find(item => item.timeTakenSeconds === times.at(-1)).index);
   const mathAnswer = value => `<math>${valueMath(value)}</math>`;
   return `<section class="review-card" id="question-review"><div class="review-heading"><div><span class="eyebrow">YOUR ROUND</span><h2>Question review</h2></div><span>${entries.length - toRevisit} correct · ${toRevisit} to revisit</span></div><p class="review-intro">Open a question to see your answer and the correct answer. Long time highlights your slower questions.</p><div class="review-list">${entries.map(item => {
-    const label = item.result === 'correct' ? 'Correct' : item.result === 'incorrect' ? 'Missed' : item.result === 'skipped' ? 'Skipped' : 'Unanswered';
+    const label = item.result === 'correct' ? 'Correct' : item.result === 'incorrect' ? 'Missed' : 'Unanswered';
     const slow = slowIndexes.has(item.index);
-    const selected = item.result === 'skipped' ? 'Skipped' : item.selected === null ? 'No answer' : item.choices ? mathAnswer(item.selected) : escape(item.selected);
+    const selected = item.selected === null ? 'No answer' : item.choices ? mathAnswer(item.selected) : escape(item.selected);
     const correct = item.topic === 'trig' ? mathAnswer(item.correctAnswer) : escape(item.correctAnswer);
     const choices = item.choices ? `<div class="review-choices">${item.choices.map((choice, index) => `<div class="review-choice ${choice === item.selected ? 'chosen' : ''} ${choice === item.correctAnswer ? 'right' : ''}"><span>${index + 1}</span>${mathAnswer(choice)}<small>${choice === item.correctAnswer ? 'Correct' : choice === item.selected ? 'Your choice' : ''}</small></div>`).join('')}</div>` : '';
     return `<details class="review-entry ${item.result} ${slow ? 'slow' : ''}" ${item.result === 'correct' && !slow ? '' : 'open'}><summary><span class="review-number">${String(item.index + 1).padStart(2, '0')}</span><span class="review-summary-question">${escape(item.text)}</span><span class="review-status">${label}</span>${slow ? '<span class="review-long">Long time</span>' : ''}</summary><div class="review-detail"><div class="review-question ${item.topic === 'integration' ? `review-integral ${item.math?.kind === 'partialFractions' ? 'review-pfd' : ''}` : ''}">${formatQuestion(item)}</div>${choices}<div class="review-answers"><div><small>Your answer</small><strong>${selected}</strong></div><div><small>Correct answer</small><strong>${correct}</strong></div>${item.timeTakenSeconds === null ? '' : `<div><small>Time taken</small><strong>${item.timeTakenSeconds.toFixed(1)}s</strong></div>`}</div></div></details>`;
@@ -220,11 +219,27 @@ const squaredX = `<msup><mi>x</mi>${mathNumber(2)}</msup>`;
 function advancedIntegrandMath(math) {
   const { kind, k } = math;
   if (kind === 'substitution') {
-    if (math.variant === 'affine') return `${mathNumber(math.power * k)}${math.power === 2 ? `<mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}</mrow>` : `<msup><mrow>${mathOperator('(')}<mi>x</mi>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}</mrow>${mathNumber(2)}</msup>`}`;
-    if (math.variant === 'sine') return `${mathNumber(math.power * k)}${math.power === 2 ? '<mi mathvariant="normal">sin</mi>' : `<msup><mi mathvariant="normal">sin</mi>${mathNumber(2)}</msup>`}<mi>x</mi><mi mathvariant="normal">cos</mi><mi>x</mi>`;
-    if (math.variant === 'exponential') return `${mathNumber(2 * k)}<msup><mi>e</mi><mi>x</mi></msup>${mathOperator('(')}<msup><mi>e</mi><mi>x</mi></msup>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}`;
-    const power = math.power;
-    return `${mathNumber(2 * power * k)}${power === 2 ? '<mi>x</mi>' : squaredX}${mathOperator('(')}<msup><mi>x</mi>${mathNumber(power)}</msup>${mathOperator('+')}${mathNumber(1)}${mathOperator(')')}`;
+    const raised = (body, exponent) => exponent === 1 ? body : `<msup>${body}${mathNumber(exponent)}</msup>`;
+    const grouped = body => `<mrow>${mathOperator('(')}${body}${mathOperator(')')}</mrow>`;
+    const angle = shifted => `${mathNumber(math.frequency)}<mi>x</mi>${shifted ? `${mathOperator('+')}${valueMath('π/6')}` : ''}`;
+    const trig = (fn, exponent = 1, shifted = false) => `${raised(`<mi mathvariant="normal">${fn}</mi>`, exponent)}${grouped(angle(shifted))}`;
+    if (math.variant === 'power') {
+      const inner = grouped(`${raised('<mi>x</mi>', math.power)}${mathOperator('+')}${mathNumber(math.offset)}`);
+      return `${mathNumber(math.outerPower * math.power * k)}${raised('<mi>x</mi>', math.power - 1)}${raised(inner, math.outerPower - 1)}`;
+    }
+    if (math.variant === 'affine') {
+      const inner = grouped(`${math.slope === 1 ? '' : mathNumber(math.slope)}<mi>x</mi>${mathOperator('+')}${mathNumber(math.offset)}`);
+      return `${mathNumber(math.outerPower * math.slope * k)}${raised(inner, math.outerPower - 1)}`;
+    }
+    if (math.variant === 'trigPower') return `${mathNumber(math.frequency * math.power * k)}${trig(math.fn === 'sin' ? 'cos' : 'sin')}${trig(math.fn, math.power - 1)}`;
+    if (math.variant === 'trigComposite') {
+      const inner = grouped(`${mathNumber(1)}${mathOperator('+')}${trig('sin')}`);
+      return `${mathNumber(math.frequency * math.power * k)}${trig('cos')}${raised(inner, math.power - 1)}`;
+    }
+    if (math.variant === 'trigShifted') return `${mathNumber(math.frequency * math.power * 2 ** math.power * k)}${trig('cos', 1, true)}${trig('sin', math.power - 1, true)}`;
+    const exponential = `<msup><mi>e</mi><mi>x</mi></msup>`;
+    const inner = grouped(`${exponential}${mathOperator('+')}${mathNumber(1)}`);
+    return `${mathNumber(math.power * k)}${exponential}${raised(inner, math.power - 1)}`;
   }
   if (kind === 'parts') return math.variant === 'logarithm' ? `${k === 1 ? '' : mathNumber(k)}<mi mathvariant="normal">ln</mi>${mathOperator('(')}<mi>x</mi>${mathOperator(')')}` : `${k === 1 ? '' : mathNumber(k)}<mi>x</mi><msup><mi>e</mi><mi>x</mi></msup>`;
   if (kind === 'trig') {
@@ -255,7 +270,8 @@ function formatQuestion(question) {
     if (!arithmetic) return escape(question.text);
     expression = `${mathNumber(arithmetic[1])}${mathOperator(arithmetic[2])}${mathNumber(arithmetic[3])}`;
   }
-  return `<math display="block" aria-label="${escape(question.text)} equals question mark"><mrow>${expression}${answerPrompt}</mrow></math>`;
+  const mathClass = question.topic === 'integration' && question.math?.variant ? ` class="math-${escape(question.math.variant)}"` : '';
+  return `<math${mathClass} display="block" aria-label="${escape(question.text)} equals question mark"><mrow>${expression}${answerPrompt}</mrow></math>`;
 }
 function readyQuestion() {
   return `<math display="block" aria-label="Question starts soon: unknown plus unknown equals unknown"><mrow>${mathOperator('?')}${mathOperator('+')}${mathOperator('?')}${answerPrompt}</mrow></math>`;
@@ -298,7 +314,7 @@ function difficultyControl(subject, selected) {
 const difficultyDescriptions = {
   arithmetic: { easy: '2–20 for +/−; factors 2–12.', medium: '2–100 for +/−; factors up to 12 × 100.', hard: '2–300 for +/−; factors up to 20 × 200.' },
   trig: { easy: 'First-quadrant unit-circle angles.', medium: 'Standard angles around the full circle.', hard: 'Full circle, negative angles, and angles beyond 2π.' },
-  integration: { easy: 'Polynomial bounds to 3; basic u-sub; odd trig families I and III; quadratic error bounds.', medium: 'Bounds to 4; more u-sub; trig families I–IV; varied error intervals.', hard: 'Bounds to 5 with signed coefficients; exp u-sub; all six trig families; cubic error bounds.' },
+  integration: { easy: 'Polynomial bounds to 3; basic u-sub; odd trig families I and III; quadratic error bounds.', medium: 'Bounds to 4; scaled trig u-sub (including sin(3x)); trig families I–IV.', hard: 'Bounds to 5; phase-shifted trig and deeper polynomial/exp u-sub; all six trig families.' },
 };
 function updateDifficultySummaries(form) {
   for (const node of form.querySelectorAll('[data-difficulty-summary]')) {
@@ -338,7 +354,7 @@ function render() {
   } else if (awaitingResults) {
     main = `<section class="play-card results-card sync-card"><div class="eyebrow">TIME’S UP</div><h2>Finalizing results…</h2><p>Scores are syncing with the server.</p></section>`;
   } else if ((isReady || isPlaying) && state.you) {
-    main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : ''}">${isReady ? readyQuestion() : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}${isReady ? '' : '<div class="skip-row"><button class="skip-button" type="button" data-action="skip">Skip question <span>0 points →</span></button></div>'}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
+    main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : ''}">${isReady ? readyQuestion() : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
   } else if (isReady || isPlaying) {
     main = `<section class="play-card spectator-card"><div class="eyebrow">${isReady ? 'GET READY' : 'SPECTATOR VIEW'}</div><h2>${isReady ? 'The round starts soon.' : "Game is live."}</h2><p>Everyone answers the same questions at their own pace.</p><div class="big-clock" data-clock>${clock()}</div></section>`;
   } else if (isResults) {
@@ -455,7 +471,7 @@ document.addEventListener('submit', async event => {
 });
 async function checkAnswer() {
   const input = document.querySelector('#answer');
-  if (!input || skipPending || state?.room.status !== 'playing' || !state.question) return;
+  if (!input || state?.room.status !== 'playing' || !state.question) return;
   const answer = input.value.trim();
   if (!answer) return;
   const index = state.question.index, roundId = state.roundId;
@@ -474,7 +490,7 @@ async function checkAnswer() {
   }
 }
 async function chooseAnswer(choice) {
-  if (choicePending || skipPending || state?.room.status !== 'playing' || !state.question?.choices) return;
+  if (choicePending || state?.room.status !== 'playing' || !state.question?.choices) return;
   const index = state.question.index, roundId = state.roundId;
   choicePending = true;
   try {
@@ -483,22 +499,6 @@ async function chooseAnswer(choice) {
   } catch (error) {
     if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
   } finally { choicePending = false; }
-}
-async function skipQuestion() {
-  if (skipPending || choicePending || state?.room.status !== 'playing' || !state.question) return;
-  const index = state.question.index, roundId = state.roundId;
-  skipPending = true;
-  const button = document.querySelector('[data-action="skip"]');
-  if (button) button.disabled = true;
-  try {
-    await request(`/api/rooms/${roomCode}/skip`, { token: token(), index, roundId });
-    lastAttemptedKey = '';
-  } catch (error) {
-    if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
-  } finally {
-    skipPending = false;
-    if (button?.isConnected) button.disabled = false;
-  }
 }
 document.addEventListener('input', event => { if (event.target.id === 'answer') checkAnswer(); });
 document.addEventListener('keydown', event => {
@@ -522,7 +522,6 @@ document.addEventListener('click', async event => {
   if (action === 'dismiss') { notice = ''; render(); }
   if (action === 'review') document.querySelector('#question-review')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   if (action === 'theme') setTheme(theme() === 'dark' ? 'light' : 'dark');
-  if (action === 'skip') skipQuestion();
   if (action === 'dismiss-rejoin') { rejoinDismissed = true; document.querySelector('#rejoin-root')?.replaceChildren(); }
   if (action === 'copy') { try { await navigator.clipboard.writeText(link(roomCode)); flash('Invite link copied.'); } catch { flash(link(roomCode)); } }
   if (action === 'settings') { settingsOpen = true; render(); }

@@ -4,8 +4,9 @@ export const arithmeticOperations = ['addition', 'subtraction', 'multiplication'
 export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan'];
 export const integrationTypes = ['constant', 'linear', 'quadratic', 'substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig'];
 export const difficulties = ['easy', 'medium', 'hard'];
+export const defaultCustomRanges = { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] };
 export const defaultSettings = {
-  arithmetic: { operations: [...arithmeticOperations], difficulty: 'medium' },
+  arithmetic: { operations: [...arithmeticOperations], difficulty: 'medium', customRanges: structuredClone(defaultCustomRanges) },
   trig: { functions: [], difficulty: 'easy', format: 'mcq', unit: 'radians' },
   integration: { types: [], difficulty: 'easy' },
 };
@@ -16,7 +17,7 @@ export function normalizeSettings(value) {
   const trig = value.trig;
   const integration = value.integration ?? { types: [], difficulty: 'easy' };
   if (!arithmetic || !trig || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(integration.types)) return null;
-  if (!difficulties.includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(integration.difficulty)) return null;
+  if (![...difficulties, 'custom'].includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(integration.difficulty)) return null;
   const format = trig.format ?? 'frq', unit = trig.unit ?? 'radians';
   if (!['frq', 'mcq'].includes(format) || !['radians', 'degrees'].includes(unit)) return null;
   const operations = [...new Set(arithmetic.operations)];
@@ -24,7 +25,17 @@ export function normalizeSettings(value) {
   const types = [...new Set(integration.types)];
   if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || types.some(item => !integrationTypes.includes(item))) return null;
   if (!operations.length && !functions.length && !types.length) return null;
-  return { arithmetic: { operations, difficulty: arithmetic.difficulty }, trig: { functions, difficulty: trig.difficulty, format, unit }, integration: { types, difficulty: integration.difficulty } };
+  if (arithmetic.difficulty === 'custom' && !arithmetic.customRanges) return null;
+  const customRanges = arithmetic.customRanges ?? defaultCustomRanges;
+  if (!customRanges || typeof customRanges !== 'object' || Array.isArray(customRanges)) return null;
+  const rangeNames = Object.keys(defaultCustomRanges);
+  if (Object.keys(customRanges).some(name => !rangeNames.includes(name))) return null;
+  for (const name of rangeNames) {
+    const pair = customRanges[name];
+    const minimum = name === 'addition' || name === 'subtraction' ? 0 : 1;
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isInteger) || pair[0] < minimum || pair[1] > 10000 || pair[0] > pair[1]) return null;
+  }
+  return { arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, integration: { types, difficulty: integration.difficulty } };
 }
 
 const ranges = {
@@ -34,18 +45,18 @@ const ranges = {
 };
 const between = ([min, max]) => randomInt(min, max + 1);
 
-function arithmeticQuestion(operation, difficulty) {
-  const range = ranges[difficulty];
+function arithmeticQuestion(operation, arithmetic) {
+  const range = arithmetic.difficulty === 'custom' ? arithmetic.customRanges : ranges[arithmetic.difficulty];
   let a, b, answer, symbol;
   if (operation === 'addition') {
-    a = between(range.addSubtract); b = between(range.addSubtract); answer = a + b; symbol = '+';
+    a = between(range.addition ?? range.addSubtract); b = between(range.addition ?? range.addSubtract); answer = a + b; symbol = '+';
   } else if (operation === 'subtraction') {
-    const first = between(range.addSubtract), second = between(range.addSubtract);
+    const first = between(range.subtraction ?? range.addSubtract), second = between(range.subtraction ?? range.addSubtract);
     a = Math.max(first, second); b = Math.min(first, second); answer = a - b; symbol = '−';
   } else if (operation === 'multiplication') {
-    a = between(range.multiplyFirst); b = between(range.multiplySecond); answer = a * b; symbol = '×';
+    a = between(range.multiplicationFirst ?? range.multiplyFirst); b = between(range.multiplicationSecond ?? range.multiplySecond); answer = a * b; symbol = '×';
   } else {
-    const first = between(range.multiplyFirst), second = between(range.multiplySecond);
+    const first = between(range.divisionFirst ?? range.multiplyFirst), second = between(range.divisionSecond ?? range.multiplySecond);
     a = first * second;
     if (randomInt(2) === 0) { b = first; answer = second; }
     else { b = second; answer = first; }
@@ -302,7 +313,7 @@ export function makeQuestion(settings = defaultSettings) {
     ...(settings.integration?.types ?? []).map(type => ['integration', type]),
   ];
   const [topic, type] = choices[randomInt(choices.length)];
-  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic.difficulty);
+  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic);
 }
 
 export function publicQuestion(question, index) {

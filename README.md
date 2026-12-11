@@ -21,7 +21,7 @@ npm test
 ## Current prototype
 
 - Guest names; private rooms by code or public rooms listed for joining and spectating.
-- Saved dark/light theme switch and an SVG favicon.
+- Saved Light, Dark, Ocean, and Sunset themes and an SVG favicon. The home page links directly to GitHub Issues for feedback.
 - 2–30 players per room, with 30/60/90/120 second and 3/5/10 minute rounds.
 - Shared arithmetic question sequence, independent progress, server-checked answers and scores.
 - Live leaderboard and spectator view using server-sent events.
@@ -54,5 +54,6 @@ Numerical error questions give a bound `K` for `|f″(x)|` and ask for the compo
 | Easy | 2–20 | 2–12 × 2–12 | Reverse multiplication |
 | Medium | 2–100 | 2–12 × 2–100 | Reverse multiplication |
 | Hard | 2–300 | 2–20 × 2–200 | Reverse multiplication |
+| Custom | Separate addition and subtraction operand ranges | Separate factor ranges for multiplication and division | Reverse the custom division factors |
 
-Subtraction puts the larger operand first, so answers are nonnegative. Division uses a product from the multiplication range and divides by one of its factors, so answers are whole numbers.
+Custom operands can be 0–10,000 for addition and subtraction, and 1–10,000 for factors. Each minimum must be at or below its maximum. Subtraction puts the larger operand first, so answers are nonnegative. Division uses a product of its two factor ranges and divides by one of those factors, so answers are whole numbers.

@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preload" href="/fonts/STIXTwoMath-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <title>Zetamac MP</title>
-  <script>try { document.documentElement.dataset.theme = localStorage.getItem('zetamac-mp-theme') === 'dark' ? 'dark' : 'light'; } catch { document.documentElement.dataset.theme = 'light'; } document.querySelector('meta[name="theme-color"]').content = document.documentElement.dataset.theme === 'light' ? '#f4f7f2' : '#101827';</script>
+  <script>const themeColors = { light: '#f4f7f2', dark: '#101827', ocean: '#eef5fb', sunset: '#fff6f0' }; let savedTheme = 'light'; try { savedTheme = localStorage.getItem('zetamac-mp-theme') || 'light'; } catch {} document.documentElement.dataset.theme = Object.hasOwn(themeColors, savedTheme) ? savedTheme : 'light'; document.querySelector('meta[name="theme-color"]').content = themeColors[document.documentElement.dataset.theme];</script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>

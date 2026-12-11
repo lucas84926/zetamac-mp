@@ -42,6 +42,30 @@ test('arithmetic difficulty bounds match the familiar easy, medium, and hard ran
   }
 });
 
+test('custom arithmetic ranges are validated and used for every operation', () => {
+  const base = { arithmetic: { operations: ['addition'], difficulty: 'custom', customRanges: { addition: [7, 7], subtraction: [8, 8], multiplicationFirst: [3, 3], multiplicationSecond: [5, 5], divisionFirst: [4, 4], divisionSecond: [6, 6] } }, trig: { functions: [], difficulty: 'easy' } };
+  const expected = { addition: ['7 + 7', 14], subtraction: ['8 − 8', 0], multiplication: ['3 × 5', 15] };
+  for (const operation of ['addition', 'subtraction', 'multiplication', 'division']) {
+    const settings = normalizeSettings({ ...base, arithmetic: { ...base.arithmetic, operations: [operation] } });
+    assert.ok(settings);
+    for (let i = 0; i < 20; i++) {
+      const question = makeQuestion(settings);
+      if (operation === 'division') {
+        assert.ok(['24 ÷ 4', '24 ÷ 6'].includes(question.text));
+        assert.equal(question.answer, question.text === '24 ÷ 4' ? 6 : 4);
+      } else assert.deepEqual([question.text, question.answer], expected[operation]);
+    }
+  }
+  for (const customRanges of [
+    { ...base.arithmetic.customRanges, addition: [8, 7] },
+    { ...base.arithmetic.customRanges, multiplicationFirst: [0, 3] },
+    { ...base.arithmetic.customRanges, divisionSecond: [1.5, 9] },
+    { ...base.arithmetic.customRanges, subtraction: [0, 10001] },
+    { addition: [1, 2], multiplicationFirst: [1, 2] },
+  ]) assert.equal(normalizeSettings({ ...base, arithmetic: { ...base.arithmetic, customRanges } }), null);
+  assert.equal(normalizeSettings({ ...base, arithmetic: { operations: ['addition'], difficulty: 'custom' } }), null);
+});
+
 test('safe expression parser accepts fractions, radicals, and pi', () => {
   assert.equal(parseAnswer(' 12 '), 12);
   assert.equal(parseAnswer('-2'), -2);

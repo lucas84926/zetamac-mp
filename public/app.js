@@ -36,7 +36,7 @@ function setTheme(next) {
   localStorage.setItem('zetamac-mp-theme', next);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColors[next]);
   const graph = document.querySelector('[data-graph-svg]');
-  if (graph && state) graph.innerHTML = graphSvg();
+  if (graph && state) graph.innerHTML = graphSvg(Boolean(graph.closest('.spectator-graph')));
   document.querySelectorAll('.graph-legend i').forEach((icon, index) => { icon.style.background = graphColor(index); });
 }
 function header() {
@@ -51,7 +51,7 @@ function homeDetails() {
 function home() {
   roomCode = null; state = null; spectator = false;
   if (stream) { stream.close(); stream = null; }
-  app.innerHTML = `${header()}<main class="home-wrap">${homeHero()}<div class="home-grid"><section class="panel"><div class="panel-label">01 / START A GAME</div><h2>Create a room</h2><form id="create-form"><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Alex"></label><label>Room name<input name="roomName" maxlength="40" placeholder="Friday math club"></label><div class="form-row"><label>Round length<select name="duration">${[60, 90, 120, 180, 300, 600, 30].map(value => `<option value="${value}">${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity"><option value="10">10 players</option><option value="5">5 players</option><option value="20">20 players</option><option value="30">30 players</option></select></label></div><label class="checkline"><input type="checkbox" name="public"> Show in public rooms</label><button class="button primary" type="submit">Create room <span>→</span></button></form></section><section class="panel"><div class="panel-label">02 / JOIN THE FUN</div><h2>Join a room</h2><form id="join-form"><label>Room code<input name="code" maxlength="6" required placeholder="ABC123" autocapitalize="characters" class="code-input"></label><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Sam"></label><button class="button secondary" type="submit">Join room <span>→</span></button></form><div class="public-rooms"><div class="section-title">Open to join</div><div id="public-list" class="muted">Loading rooms…</div><div class="section-title watch-title" id="watch-title" hidden>Watch public rooms</div><div id="watch-list" class="muted" hidden></div></div></section></div>${homeDetails()}</main>${toast()}`;
+  app.innerHTML = `${header()}<main class="home-wrap">${homeHero()}<div class="home-grid"><section class="panel"><div class="panel-label">01 / START A GAME</div><h2>Create a room</h2><form id="create-form"><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Alex"></label><label>Room name<input name="roomName" maxlength="40" placeholder="Friday math club"></label><div class="form-row"><label>Round length<select name="duration">${[60, 90, 120, 180, 300, 600, 30].map(value => `<option value="${value}">${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity"><option value="10">10 players</option><option value="5">5 players</option><option value="20">20 players</option><option value="30">30 players</option></select></label></div><label class="checkline"><input type="checkbox" name="public"> Show in public rooms</label><label class="checkline"><input type="checkbox" name="hostOnly"> Host only — manage and project the game without playing</label><button class="button primary" type="submit">Create room <span>→</span></button></form></section><section class="panel"><div class="panel-label">02 / JOIN THE FUN</div><h2>Join a room</h2><form id="join-form"><label>Room code<input name="code" maxlength="6" required placeholder="ABC123" autocapitalize="characters" class="code-input"></label><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Sam"></label><button class="button secondary" type="submit">Join room <span>→</span></button></form><div class="public-rooms"><div class="section-title">Open to join</div><div id="public-list" class="muted">Loading rooms…</div><div class="section-title watch-title" id="watch-title" hidden>Watch public rooms</div><div id="watch-list" class="muted" hidden></div></div></section></div>${homeDetails()}</main>${toast()}`;
   app.insertAdjacentHTML('beforeend', '<div id="rejoin-root"></div>');
   loadPublicRooms();
   loadRejoin();
@@ -101,9 +101,9 @@ function clock() {
   const seconds = Math.max(0, Math.ceil((target - (Date.now() - offset)) / 1000));
   return formatClock(seconds);
 }
-function graphSvg() {
+function graphSvg(projected = false) {
   const expanded = state.room.status === 'results';
-  const width = 720, height = expanded ? 330 : 220;
+  const width = 720, height = projected ? 380 : expanded ? 330 : 220;
   const left = 65, right = 18, top = 20, bottom = 49;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   const duration = state.room.duration;
@@ -134,12 +134,13 @@ function graphColor(index) {
   const hue = { light: 84, dark: 84, ocean: 205, sunset: 24 }[theme()];
   return `hsl(${Math.round((index * 137.5 + hue) % 360)} ${theme() === 'dark' ? '82% 67%' : '68% 35%'})`;
 }
-function graphCard() {
+function graphCard(projected = false) {
   const expanded = state.room.status === 'results';
-  return `<section class="graph-card ${expanded ? 'expanded' : ''}"><div class="graph-heading"><div><span class="eyebrow">${expanded ? 'ROUND RECAP' : 'LIVE PROGRESS'}</span><h3>Problems solved over time</h3></div></div><div class="graph-scroll"><div data-graph-svg>${graphSvg()}</div></div><div class="graph-legend">${state.progress.map((player, index) => `<span><i style="background:${graphColor(index)}"></i>${escape(player.name)}</span>`).join('')}</div></section>`;
+  return `<section class="graph-card ${expanded ? 'expanded' : ''} ${projected ? 'spectator-graph' : ''}"><div class="graph-heading"><div><span class="eyebrow">${expanded ? 'ROUND RECAP' : state.room.status === 'ready' ? 'STARTING SOON' : 'LIVE PROGRESS'}</span><h3>Problems solved over time</h3></div></div><div class="graph-scroll"><div data-graph-svg>${graphSvg(projected)}</div></div><div class="graph-legend">${state.progress.map((player, index) => `<span><i style="background:${graphColor(index)}"></i>${escape(player.name)}</span>`).join('')}</div></section>`;
 }
 function resultSummary() {
   const summary = state.summary;
+  const participant = state.you && !state.you.hostOnly;
   const winners = summary?.winners ?? [];
   const score = summary?.bestScore ?? 0;
   const title = !winners.length ? 'No winner this round' : winners.length === 1
@@ -151,15 +152,15 @@ function resultSummary() {
     ['Total correct', summary?.totalCorrect ?? 0],
     ['Round average pace', pace(summary?.averageSecondsPerCorrect)],
   ];
-  if (state.you) stats.push(['Your average pace', pace(summary?.yourAverageSecondsPerCorrect)]);
+  if (participant) stats.push(['Your average pace', pace(summary?.yourAverageSecondsPerCorrect)]);
   const longest = entry => entry?.timeTakenSeconds == null ? '—' : `${pace(entry.timeTakenSeconds)} · Q${entry.index + 1}`;
   const longestCard = (label, entry, byline = '') => `<div><span>${label}</span><strong>${entry?.timeTakenSeconds == null ? '—' : pace(entry.timeTakenSeconds)}</strong><small>${entry?.timeTakenSeconds == null ? 'No questions yet' : `Question ${entry.index + 1}${byline}`}</small></div>`;
-  const yourLongest = state.you ? longestCard('Your longest', summary?.yourLongestQuestion) : '';
+  const yourLongest = participant ? longestCard('Your longest', summary?.yourLongestQuestion) : '';
   const roomLongest = summary?.roomLongestQuestion;
   const longestHighlights = `<div class="longest-highlights">${yourLongest}${longestCard('Room longest', roomLongest, roomLongest ? ` · ${escape(roomLongest.name)}` : '')}</div>`;
   const allLongest = summary?.longestByPlayer?.length > 1 ? `<details class="longest-details"><summary>All players’ longest questions</summary><div>${summary.longestByPlayer.map(item => `<div><span>${escape(item.name)}</span><strong>${longest(item)}</strong></div>`).join('')}</div></details>` : '';
   const tiedNames = winners.length > 2 ? `<p class="result-tie">${escape(winners.map(item => item.name).join(', '))}</p>` : '';
-  const reviewNudge = state.you && state.review?.length ? '<button class="review-nudge" type="button" data-action="review">Review your questions <span aria-hidden="true">↓</span></button>' : '';
+  const reviewNudge = participant && state.review?.length ? '<button class="review-nudge" type="button" data-action="review">Review your questions <span aria-hidden="true">↓</span></button>' : '';
   return `<div class="result-heading"><div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}</div><div class="result-stats">${stats.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div><div class="result-time-section"><h3>Longest question</h3>${longestHighlights}${allLongest}</div><div class="result-footer">${reviewNudge}<details class="result-method"><summary>How are these stats calculated?</summary><p>Pace = time through the last correct answer ÷ correct answers. Longest times include unanswered questions.</p></details></div>`;
 }
 function reviewCard() {
@@ -342,7 +343,7 @@ function customRangeControls(ranges) {
 }
 function settingsPanel(room) {
   const settings = state.settings;
-  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose the questions for the next round. Players can mix arithmetic, trig, and integration.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${durations.map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div>${topicList('arithmetic', arithmeticOptions, settings.arithmetic.operations)}${customRangeControls(settings.arithmetic.customRanges ?? { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] })}</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP PRECALCULUS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div>${topicList('trig', trigOptions, settings.trig.functions)}<div class="trig-controls"><label>Answer format<select name="trig-format"><option value="frq" ${(settings.trig.format ?? 'frq') === 'frq' ? 'selected' : ''}>Type answer (FRQ)</option><option value="mcq" ${settings.trig.format === 'mcq' ? 'selected' : ''}>Four choices (MCQ)</option></select></label><label>Angle unit<select name="trig-unit"><option value="radians" ${(settings.trig.unit ?? 'radians') === 'radians' ? 'selected' : ''}>Radians</option><option value="degrees" ${settings.trig.unit === 'degrees' ? 'selected' : ''}>Degrees</option></select></label></div><p class="settings-note">Common unit-circle angles; asin, acos, and atan use principal values. In MCQ, a wrong choice skips the question.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP CALCULUS</span><h3>Definite integrals</h3></div>${difficultyControl('integration', settings.integration?.difficulty ?? 'easy')}</div>${topicList('integration', integrationOptions, settings.integration?.types ?? [])}<p class="settings-note">Definite integrals with short integer answers. Trig covers six power families by difficulty; numerical asks for trapezoid or midpoint error bounds. Parts, partial fractions, and inverse trig use compact fixed families.</p></div><div class="settings-actions"><button class="button secondary" type="submit">Save settings</button><button class="button primary" type="submit" data-action="save-start">Save & start round →</button></div></form></section>`;
+  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose the questions for the next round. Players can mix arithmetic, trig, and integration.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${durations.map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><p class="settings-note settings-save-note">Room visibility and question choices take effect when you save. Then you can start the round from the lobby.</p><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div>${topicList('arithmetic', arithmeticOptions, settings.arithmetic.operations)}${customRangeControls(settings.arithmetic.customRanges ?? { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] })}</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP PRECALCULUS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div>${topicList('trig', trigOptions, settings.trig.functions)}<div class="trig-controls"><label>Answer format<select name="trig-format"><option value="frq" ${(settings.trig.format ?? 'frq') === 'frq' ? 'selected' : ''}>Type answer (FRQ)</option><option value="mcq" ${settings.trig.format === 'mcq' ? 'selected' : ''}>Four choices (MCQ)</option></select></label><label>Angle unit<select name="trig-unit"><option value="radians" ${(settings.trig.unit ?? 'radians') === 'radians' ? 'selected' : ''}>Radians</option><option value="degrees" ${settings.trig.unit === 'degrees' ? 'selected' : ''}>Degrees</option></select></label></div><p class="settings-note">Common unit-circle angles; asin, acos, and atan use principal values. In MCQ, a wrong choice skips the question.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP CALCULUS</span><h3>Definite integrals</h3></div>${difficultyControl('integration', settings.integration?.difficulty ?? 'easy')}</div>${topicList('integration', integrationOptions, settings.integration?.types ?? [])}<p class="settings-note">Definite integrals with short integer answers. Trig covers six power families by difficulty; numerical asks for trapezoid or midpoint error bounds. Parts, partial fractions, and inverse trig use compact fixed families.</p></div><div class="settings-actions"><button class="button primary" type="submit">Save settings →</button></div></form></section>`;
 }
 function render() {
   if (!roomCode || !state) return home();
@@ -359,9 +360,16 @@ function render() {
   const isReady = room.status === 'ready';
   const isPlaying = room.status === 'playing';
   const isResults = room.status === 'results';
+  const isParticipant = Boolean(state.you && !state.you.hostOnly);
+  const watchingRound = (isReady || isPlaying) && !isParticipant;
   const awaitingResults = isPlaying && Date.now() - offset >= state.endsAt;
   const showJoin = !state.you && !spectator && room.status === 'lobby' && room.players < room.capacity;
   const banner = `<div class="room-kicker"><span class="live-dot"></span> ${room.status === 'closed' ? 'ROOM ENDED' : isReady ? 'ROUND STARTING' : isPlaying ? 'ROUND IN PROGRESS' : isResults ? 'ROUND COMPLETE' : 'WAITING ROOM'} <span class="divider">/</span> ${escape(room.code)}</div>`;
+  const hostLobbyActions = isHost ? `<button class="button secondary" data-action="settings">Edit settings</button><button class="button primary" data-action="start" ${room.players ? '' : 'disabled title="Waiting for a player"'}>Start round →</button>` : '';
+  if (room.status === 'closed') {
+    app.innerHTML = `${header()}<main class="room-wrap ended-wrap"><section class="play-card ended-card"><div class="eyebrow">ROOM ENDED</div><h1>${escape(room.name)}</h1><p>${escape(state.closeReason || 'This room has ended.')}</p><a class="button primary" href="#">Back to home →</a></section></main>${toast()}`;
+    return;
+  }
   let main;
   if (isHost && settingsOpen && (room.status === 'lobby' || isResults)) {
     main = settingsPanel(room);
@@ -371,18 +379,17 @@ function render() {
     main = `<section class="panel join-card"><h2>Room is underway</h2><p>Players can join before the round begins. You can watch this one live.</p><a class="button primary" href="#spectate/${room.code}">Watch round →</a></section>`;
   } else if (awaitingResults) {
     main = `<section class="play-card results-card sync-card"><div class="eyebrow">TIME’S UP</div><h2>Finalizing results…</h2><p>Scores are syncing with the server.</p></section>`;
-  } else if ((isReady || isPlaying) && state.you) {
+  } else if ((isReady || isPlaying) && isParticipant) {
     main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : ''}">${isReady ? readyQuestion() : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
   } else if (isReady || isPlaying) {
-    main = `<section class="play-card spectator-card"><div class="eyebrow">${isReady ? 'GET READY' : 'SPECTATOR VIEW'}</div><h2>${isReady ? 'The round starts soon.' : "Game is live."}</h2><p>Everyone answers the same questions at their own pace.</p><div class="big-clock" data-clock>${clock()}</div></section>`;
+    main = graphCard(true);
   } else if (isResults) {
     main = `<section class="play-card results-card">${resultSummary()}${isHost ? '<div class="results-actions"><button class="button primary" data-action="start">Play another round →</button><button class="button secondary" data-action="settings">Edit settings</button></div>' : state.you ? '<p class="hint">Waiting for the host to start another round.</p>' : ''}</section>`;
   } else {
-    main = `<section class="play-card lobby-card"><div class="eyebrow">GET READY</div><h2>${spectator ? 'Watching the room.' : 'Your room is ready.'}</h2><p>${spectator ? 'The leaderboard will appear here when the round starts.' : 'Share the code with friends. Everyone starts together.'}</p><div class="share-code">${escape(room.code)}</div><div class="lobby-actions"><button class="button secondary" data-action="copy">Copy invite link</button>${isHost ? '<button class="button secondary" data-action="settings">Edit settings</button><button class="button primary" data-action="start">Start round →</button>' : ''}</div>${!isHost && !spectator ? '<p class="hint">Waiting for the host to start the round.</p>' : ''}</section>`;
+    main = `<section class="play-card lobby-card"><div class="eyebrow">GET READY</div><h2>${spectator ? 'Watching the room.' : state.you?.hostOnly ? 'Ready to host.' : 'Your room is ready.'}</h2><p>${spectator ? 'The leaderboard and live progress will appear when the round starts.' : state.you?.hostOnly ? 'Share the code and project this screen. You will manage the round without answering questions.' : 'Share the code with friends. Everyone starts together.'}</p><div class="share-code">${escape(room.code)}</div><div class="lobby-actions"><button class="button secondary" data-action="copy">Copy invite link</button>${hostLobbyActions}</div>${isHost && !room.players ? '<p class="hint">At least one player must join before you can start.</p>' : !isHost && !spectator ? '<p class="hint">Waiting for the host to start the round.</p>' : ''}</section>`;
   }
-  if (room.status === 'closed') main = `<section class="play-card results-card"><div class="eyebrow">ROOM ENDED</div><h2>Thanks for playing.</h2><p>${escape(state.closeReason || 'This room has ended.')}</p><a class="button primary" href="#">Back to home →</a></section>`;
-  const roomActions = room.status === 'closed' ? '<a href="#">← Back to home</a>' : spectator || !state.you ? '<button class="room-action" data-action="leave-view">← Leave view</button>' : `<div class="room-actions"><button class="room-action" data-action="leave">← Leave room</button>${isHost ? '<button class="room-action danger-text" data-action="close">End room</button>' : ''}</div>`;
-  app.innerHTML = `${header()}<main class="room-wrap"><div class="room-heading"><div>${banner}<h1>${escape(room.name)}</h1><p>${room.players} / ${room.capacity} players · ${durationLabel(room.duration)} rounds</p></div><div class="timer-box"><small>${isReady ? 'STARTING IN' : isPlaying ? 'TIME LEFT' : isResults ? 'ROUND OVER' : 'READY WHEN YOU ARE'}</small><strong data-clock>${isReady || isPlaying ? clock() : isResults ? '00:00' : formatClock(room.duration)}</strong></div></div><div class="room-toolbar">${roomActions}</div><div class="game-grid">${main}<aside class="side-card"><div class="side-heading"><span>${isResults ? 'FINAL STANDINGS' : 'LIVE LEADERBOARD'}</span><b>${room.players} PLAYERS</b></div>${leaderboard()}${spectator ? '' : `<a class="spectator-link" href="#spectate/${room.code}">Open spectator view ↗</a>`}</aside></div>${isReady || isPlaying || isResults ? graphCard() : ''}${isResults && state.you ? reviewCard() : ''}<div class="room-bottom"><span>Room code ${room.code}</span></div></main>${toast()}`;
+  const roomActions = spectator || !state.you ? '<button class="room-action" data-action="leave-view">← Leave view</button>' : `<div class="room-actions"><button class="room-action" data-action="leave">← Leave room</button>${isHost ? '<button class="room-action danger-text" data-action="close">End room</button>' : ''}</div>`;
+  app.innerHTML = `${header()}<main class="room-wrap"><div class="room-heading"><div>${banner}<h1>${escape(room.name)}</h1><p>${room.players} / ${room.capacity} players · ${durationLabel(room.duration)} rounds · ${room.public ? 'Public room' : 'Private room'}</p></div><div class="timer-box"><small>${isReady ? 'STARTING IN' : isPlaying ? 'TIME LEFT' : isResults ? 'ROUND OVER' : 'READY WHEN YOU ARE'}</small><strong data-clock>${isReady || isPlaying ? clock() : isResults ? '00:00' : formatClock(room.duration)}</strong></div></div><div class="room-toolbar">${roomActions}</div><div class="game-grid ${watchingRound ? 'spectator-layout' : ''}">${main}<aside class="side-card"><div class="side-heading"><span>${isResults ? 'FINAL STANDINGS' : 'LIVE LEADERBOARD'}</span><b>${room.players} PLAYERS</b></div>${leaderboard()}${spectator || state.you?.hostOnly ? '' : `<a class="spectator-link" href="#spectate/${room.code}">Open spectator view ↗</a>`}</aside></div>${(isReady || isPlaying || isResults) && !watchingRound ? graphCard() : ''}${isResults && isParticipant ? reviewCard() : ''}<div class="room-bottom"><span>Room code ${room.code}</span></div></main>${toast()}`;
   if (draftSettings) {
     const form = document.querySelector('#settings-form');
     if (form) for (const control of form.elements) {
@@ -462,7 +469,7 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id === 'create-form') {
       const fields = new FormData(form);
-      const data = await request('/api/rooms', { name: fields.get('name'), roomName: fields.get('roomName'), duration: Number(fields.get('duration')), capacity: Number(fields.get('capacity')), public: fields.has('public') });
+      const data = await request('/api/rooms', { name: fields.get('name'), roomName: fields.get('roomName'), duration: Number(fields.get('duration')), capacity: Number(fields.get('capacity')), public: fields.has('public'), hostOnly: fields.has('hostOnly') });
       localStorage.setItem(sessionKey(data.code), data.token); location.hash = `room/${data.code}`;
     } else if (form.id === 'join-form') {
       const fields = new FormData(form);
@@ -481,8 +488,7 @@ document.addEventListener('submit', async event => {
       if (settings.arithmetic.difficulty === 'custom' && Object.values(settings.arithmetic.customRanges).some(([min, max]) => min > max)) throw new Error('Each custom minimum must be at or below its maximum.');
       await request(`/api/rooms/${roomCode}/settings`, { token: token(), name: fields.get('roomName'), duration: Number(fields.get('duration')), capacity: Number(fields.get('capacity')), public: fields.has('public'), settings });
       settingsOpen = false;
-      if (event.submitter?.dataset.action === 'save-start') await request(`/api/rooms/${roomCode}/start`, { token: token() });
-      else flash('Settings saved.');
+      flash('Settings saved. Start the round when everyone is ready.');
     } else if (form.id === 'answer-form') {
       await checkAnswer();
     }
@@ -569,7 +575,7 @@ setInterval(() => {
   if (second !== lastGraphSecond) {
     lastGraphSecond = second;
     const graph = document.querySelector('[data-graph-svg]');
-    if (graph) graph.innerHTML = graphSvg();
+    if (graph) graph.innerHTML = graphSvg(Boolean(graph.closest('.spectator-graph')));
   }
 }, 250);
 setInterval(() => { if (!roomCode) loadPublicRooms(); }, 5000);

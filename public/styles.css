@@ -331,3 +331,20 @@ html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .review
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .review-entry.correct .review-status,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .choice-feedback.correct{color:#287447}
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .choice-feedback.correct{background:#e7f4e9;border-color:#74aa81}
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) input:not([type="checkbox"]):not([type="radio"]):focus,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) select:focus,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) textarea:focus{border-color:var(--theme-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--theme-accent) 18%,transparent)}
+
+.settings-save-note{margin:0;padding:10px 12px;border-radius:8px;background:#203441;border:1px solid #365063}
+.settings-actions .button{min-width:170px;justify-content:center}
+.spectator-layout{grid-template-columns:minmax(0,1.5fr) minmax(290px,.85fr)}
+.spectator-graph{margin-top:0;display:flex;flex-direction:column;justify-content:center;min-height:390px}
+.spectator-layout .side-card{padding:27px}
+.spectator-layout .leader-row{font-size:16px;padding:15px 5px}
+.spectator-layout .leader-row strong{font-size:23px}
+.spectator-layout .rank{font-size:14px}
+.ended-wrap{min-height:calc(100vh - 150px);display:flex;align-items:center;justify-content:center}
+.ended-card{width:min(520px,100%);min-height:0;padding:37px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.ended-card h1{font-size:clamp(30px,4vw,43px);line-height:1.15;letter-spacing:-.04em;margin:0;overflow-wrap:anywhere}
+.ended-card p{margin:0 0 12px;color:#9db0bd;font-size:14px;line-height:1.55}
+.ended-card .button{width:auto;justify-content:center}
+html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .settings-save-note{background:var(--theme-surface-tint);border-color:var(--theme-line)}
+html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .ended-card p{color:var(--theme-muted)}
+@media(max-width:760px){.spectator-layout{grid-template-columns:1fr}.spectator-graph{min-height:0}.ended-wrap{min-height:calc(100vh - 130px)}.ended-card{padding:27px}}

@@ -124,6 +124,46 @@ test('two players share questions and advance independently', async () => {
   assert.equal((await get(path)).summary.yourLongestQuestion, null);
 });
 
+test('host-only rooms keep the host in control without counting them as a player', async () => {
+  const host = await post('/api/rooms', { name: 'Projector', roomName: 'Classroom', capacity: 2, duration: 30, public: true, hostOnly: true }, 201);
+  const path = `/api/rooms/${host.code}`;
+  let view = await get(`${path}?token=${host.token}`);
+  assert.equal(view.room.players, 0);
+  assert.equal(view.room.hostOnly, true);
+  assert.equal(view.you.hostOnly, true);
+  assert.equal(view.leaderboard.length, 0);
+  assert.equal((await get('/api/rooms')).find(room => room.code === host.code).players, 0);
+  await post(`${path}/start`, { token: host.token }, 409);
+  await post(`${path}/join`, { name: 'Projector' }, 400);
+  const guest = await post(`${path}/join`, { name: 'Student' }, 201);
+  const hostStream = await events(`${path}/events?token=${host.token}`);
+  assert.match(hostStream.messages.join(''), /"hostOnly":true/);
+  await post(`${path}/start`, { token: host.token });
+  assert.match(hostStream.messages.join(''), /"status":"ready"/);
+  view = await get(`${path}?token=${host.token}`);
+  assert.equal(view.room.players, 1);
+  assert.equal(view.question, null);
+  assert.equal(view.progress.length, 1);
+  assert.deepEqual(view.leaderboard.map(player => player.name), ['Student']);
+  const realNow = Date.now;
+  try {
+    Date.now = () => view.startsAt + 1;
+    assert.equal((await get(`${path}?token=${host.token}`)).question, null);
+    assert.ok((await get(`${path}?token=${guest.token}`)).question);
+    await post(`${path}/answer`, { token: host.token, roundId: view.roundId, index: 0, answer: '1' }, 403);
+  } finally { Date.now = realNow; }
+  await post(`${path}/leave`, { token: guest.token });
+  assert.equal((await get(`${path}?token=${host.token}`)).room.status, 'lobby');
+  await post(`${path}/start`, { token: host.token }, 409);
+  const replacement = await post(`${path}/join`, { name: 'Second student' }, 201);
+  await post(`${path}/leave`, { token: host.token });
+  hostStream.emit('close');
+  const transferred = await get(`${path}?token=${replacement.token}`);
+  assert.equal(transferred.hostId, transferred.you.id);
+  assert.equal(transferred.room.players, 1);
+  await post(`${path}/close`, { token: replacement.token });
+});
+
 test('trig MCQ choices are shared and one wrong choice skips without scoring', async () => {
   const host = await post('/api/rooms', { name: 'MCQ host', capacity: 2, duration: 30 }, 201);
   const path = `/api/rooms/${host.code}`;

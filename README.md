@@ -21,17 +21,18 @@ npm test
 ## Current prototype
 
 - Guest names; private rooms by code or public rooms listed for joining and spectating.
-- Saved Light, Dark, Ocean, and Sunset themes and an SVG favicon. The home page links directly to GitHub Issues for feedback.
+- Saved Light, Dark, Ocean, and Sunset themes and an SVG favicon. The home page links to a Google Form for feedback.
 - 2–30 players per room, with 30/60/90/120 second and 3/5/10 minute rounds.
 - Shared arithmetic question sequence, independent progress, server-checked answers and scores.
-- Live leaderboard and spectator view using server-sent events.
+- Live leaderboard and spectator view using server-sent events. A host-only room lets the creator manage and project the game without taking a player slot or answering questions.
+- The host-only room waits for a player before starting; if every player leaves, it returns to the lobby so others can join. The spectator view puts the progress graph beside a larger leaderboard.
 - Five-second ready countdown with the play layout visible before answers open.
 - Live progress graph with time on the horizontal axis and solved problems on the vertical axis; an enlarged recap appears after the round.
 - Results show the winner, average score, total correct answers, and average pace. A player's pace is the time through their last correct answer divided by their correct answers; it is blank when they solved none.
 - After each round, players can review answered and unanswered questions, including MCQ choices, correct answers, and time spent. Slower questions are highlighted. Answers are revealed only in results and are not sent to spectators. Free-response questions cannot be skipped to search for easier questions.
 - Results show each player's longest question time and question number, plus the room's longest. The current unanswered question counts time through the round deadline.
 - Free-response answers are checked while typing; Enter remains optional. Trig can instead use four-choice MCQ with number-key shortcuts. One wrong MCQ choice skips the question without a point; a brief overlay shows whether the choice was correct.
-- Host settings between rounds for duration, room visibility, arithmetic topics, unit-circle trig functions, and an Integration Bee of short definite integrals. Each topic has its own difficulty.
+- Host settings between rounds for duration, room visibility, arithmetic topics, unit-circle trig functions, and an Integration Bee of short definite integrals. Each topic has its own difficulty. Settings must be saved before the host returns to the lobby to start a round.
 - Players can leave, and hosts can end a room at any time. Both actions ask for confirmation.
 - A saved room can be reopened from the home screen's Rejoin prompt. A host keeps control for 20 seconds after disconnecting; if they remain away, control passes to another connected player.
 - Rejoining or refreshing an overdue round returns results immediately, and the browser refreshes room state when its countdown reaches zero.

@@ -60,11 +60,12 @@ function cleanName(value) {
   return value.trim().replace(/\s+/g, ' ').slice(0, 24);
 }
 function roomInfo(room) {
-  return { code: room.code, name: room.name, status: room.status, players: room.players.size, capacity: room.capacity, duration: room.duration, public: room.public };
+  return { code: room.code, name: room.name, status: room.status, players: room.players.size, capacity: room.capacity, duration: room.duration, public: room.public, hostOnly: room.hostOnly?.id === room.hostId };
 }
 function findPlayer(room, value) {
-  return [...room.players.values()].find(player => player.token === value);
+  return (room.hostOnly?.token === value ? room.hostOnly : null) ?? [...room.players.values()].find(player => player.token === value);
 }
+function hostMember(room) { return room.players.get(room.hostId) ?? (room.hostOnly?.id === room.hostId ? room.hostOnly : null); }
 function ranking(room) {
   return [...room.players.values()].sort((a, b) => b.score - a.score || a.joinedAt - b.joinedAt)
     .map((p, i) => ({ id: p.id, name: p.name, score: p.score, rank: i + 1, connected: p.streams.size > 0 }));
@@ -118,15 +119,16 @@ function roundReview(room, player) {
 function snapshot(room, player) {
   const game = room.game;
   const active = room.status === 'playing';
-  if (active && player && !game.questions[player.index]) game.questions[player.index] = makeQuestion(room.settings);
+  const participant = player?.hostOnly ? null : player;
+  if (active && participant && !game.questions[participant.index]) game.questions[participant.index] = makeQuestion(room.settings);
   return {
     room: roomInfo(room), closeReason: room.closeReason ?? null, settings: room.settings, hostId: room.hostId, leaderboard: ranking(room),
     roundId: game?.id ?? null, startsAt: game?.startsAt ?? null, endsAt: game?.endsAt ?? null, serverTime: Date.now(),
-    you: player ? { id: player.id, name: player.name, score: player.score } : null,
-    question: active && player ? publicQuestion(game.questions[player.index], player.index) : null,
+    you: player ? { id: player.id, name: player.name, score: player.score, hostOnly: player.hostOnly === true } : null,
+    question: active && participant ? publicQuestion(game.questions[participant.index], participant.index) : null,
     progress: game ? [...room.players.values()].map(p => ({ id: p.id, name: p.name, points: p.progress })) : [],
-    summary: roundSummary(room, player),
-    review: roundReview(room, player),
+    summary: roundSummary(room, participant),
+    review: roundReview(room, participant),
   };
 }
 function send(res, data) {
@@ -134,10 +136,11 @@ function send(res, data) {
 }
 function broadcast(room) {
   for (const player of room.players.values()) for (const stream of player.streams) send(stream, snapshot(room, player));
+  if (room.hostOnly) for (const stream of room.hostOnly.streams) send(stream, snapshot(room, room.hostOnly));
   for (const stream of room.spectators) send(stream, snapshot(room, null));
 }
 function hasConnectedPlayer(room) {
-  return [...room.players.values()].some(player => player.streams.size > 0);
+  return room.hostOnly?.streams.size > 0 || [...room.players.values()].some(player => player.streams.size > 0);
 }
 function updatePresence(room) {
   room.emptySince = hasConnectedPlayer(room) ? null : room.emptySince ?? Date.now();
@@ -178,9 +181,9 @@ function settleRound(room, now = Date.now()) {
 function transferHost(room) {
   room.hostTransferTimer = null;
   if (room.status === 'closed') return;
-  const host = room.players.get(room.hostId);
+  const host = hostMember(room);
   if (host?.streams.size) { room.hostDisconnectedAt = null; return; }
-  const next = [...room.players.values()].find(p => p.id !== room.hostId && p.streams.size);
+  const next = [...room.players.values(), room.hostOnly].filter(Boolean).find(p => p.id !== room.hostId && p.streams.size);
   if (next) {
     room.hostId = next.id;
     room.hostDisconnectedAt = null;
@@ -188,7 +191,7 @@ function transferHost(room) {
   }
 }
 function updateHost(room) {
-  const host = room.players.get(room.hostId);
+  const host = hostMember(room);
   if (host?.streams.size || room.status === 'closed') {
     clearTimeout(room.hostTransferTimer);
     room.hostTransferTimer = null;
@@ -221,7 +224,7 @@ function addPlayer(room, name) {
 }
 function validateName(room, name) {
   if (name.length < 2) return 'Enter a name with at least 2 characters.';
-  if (room && [...room.players.values()].some(p => p.name.toLowerCase() === name.toLowerCase())) return 'That name is already taken in this room.';
+  if (room && (room.hostOnly?.name.toLowerCase() === name.toLowerCase() || [...room.players.values()].some(p => p.name.toLowerCase() === name.toLowerCase()))) return 'That name is already taken in this room.';
   return null;
 }
 function startRound(room) {
@@ -264,8 +267,9 @@ export async function route(req, res) {
     const capacity = Number(data.capacity);
     const duration = Number(data.duration);
     if (!Number.isInteger(capacity) || capacity < 2 || capacity > MAX_PLAYERS || !durations.has(duration)) return fail(res, 400, 'Invalid room settings.');
-    const room = { code: code(), name: typeof data.roomName === 'string' ? data.roomName.trim().slice(0, 40) || 'Math room' : 'Math room', public: data.public === true, capacity, duration, settings: structuredClone(defaultSettings), status: 'lobby', players: new Map(), spectators: new Set(), hostId: null, hostDisconnectedAt: Date.now(), hostTransferTimer: null, game: null, timer: null, lastActivity: Date.now(), emptySince: Date.now(), closeReason: null };
-    const player = addPlayer(room, name);
+    const room = { code: code(), name: typeof data.roomName === 'string' ? data.roomName.trim().slice(0, 40) || 'Math room' : 'Math room', public: data.public === true, capacity, duration, settings: structuredClone(defaultSettings), status: 'lobby', players: new Map(), hostOnly: null, spectators: new Set(), hostId: null, hostDisconnectedAt: Date.now(), hostTransferTimer: null, game: null, timer: null, lastActivity: Date.now(), emptySince: Date.now(), closeReason: null };
+    const player = data.hostOnly === true ? Object.assign(newPlayer(name), { hostOnly: true }) : addPlayer(room, name);
+    if (data.hostOnly === true) room.hostOnly = player;
     room.hostId = player.id;
     rooms.set(room.code, room);
     return json(res, 201, { code: room.code, token: player.token });
@@ -317,17 +321,25 @@ export async function route(req, res) {
         send(stream, { type: 'removed' });
         stream.end?.();
       }
-      room.players.delete(player.id);
+      if (player.hostOnly) room.hostOnly = null;
+      else room.players.delete(player.id);
       room.lastActivity = Date.now();
       if (wasHost) {
         clearTimeout(room.hostTransferTimer);
         room.hostTransferTimer = null;
-        const next = [...room.players.values()].find(p => p.streams.size) ?? room.players.values().next().value;
+        const candidates = [...room.players.values(), room.hostOnly].filter(Boolean);
+        const next = candidates.find(p => p.streams.size) ?? candidates[0];
         room.hostId = next?.id ?? null;
         room.hostDisconnectedAt = next?.streams.size ? null : Date.now();
       }
       updatePresence(room);
-      if (!room.players.size) closeRoom(room, 'Everyone left the room.');
+      if (!room.players.size && room.hostOnly && room.status !== 'lobby') {
+        clearTimeout(room.timer);
+        room.timer = null;
+        room.game = null;
+        room.status = 'lobby';
+      }
+      if (!room.players.size && !room.hostOnly) closeRoom(room, 'Everyone left the room.');
       else { updateHost(room); broadcast(room); }
       return json(res, 200, { ok: true });
     }
@@ -340,7 +352,7 @@ export async function route(req, res) {
       if (room.status !== 'lobby' && room.status !== 'results') return fail(res, 409, 'Wait until the round ends.');
       const settings = normalizeSettings(data.settings);
       const capacity = Number(data.capacity), duration = Number(data.duration);
-      if (!settings || !Number.isInteger(capacity) || capacity < room.players.size || capacity > MAX_PLAYERS || !durations.has(duration) || typeof data.name !== 'string' || !data.name.trim() || typeof data.public !== 'boolean') return fail(res, 400, 'Check the settings and select at least one question type.');
+      if (!settings || !Number.isInteger(capacity) || capacity < 2 || capacity < room.players.size || capacity > MAX_PLAYERS || !durations.has(duration) || typeof data.name !== 'string' || !data.name.trim() || typeof data.public !== 'boolean') return fail(res, 400, 'Check the settings and select at least one question type.');
       room.settings = settings;
       room.capacity = capacity;
       room.duration = duration;
@@ -353,10 +365,12 @@ export async function route(req, res) {
     if (action === 'start') {
       if (player.id !== room.hostId) return fail(res, 403, 'Only the host can start a round.');
       if (room.status === 'playing' || room.status === 'ready') return fail(res, 409, 'A round is already running.');
+      if (!room.players.size) return fail(res, 409, 'At least one player must join before starting.');
       startRound(room);
       return json(res, 200, { ok: true });
     }
     if (room.status !== 'playing') return fail(res, 409, room.status === 'ready' ? 'Wait for the countdown.' : 'This round is over.');
+    if (player.hostOnly) return fail(res, 403, 'This host is watching the round, not playing.');
     if (Date.now() >= room.game.endsAt) { finish(room); return fail(res, 409, 'Time is up.'); }
     if (data.roundId !== room.game.id || data.index !== player.index) return fail(res, 409, 'Question changed.');
     const question = room.game.questions[player.index];

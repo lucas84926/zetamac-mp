@@ -1,6 +1,6 @@
 # Zetamac Multiplayer
 
-A small, local-first multiplayer arithmetic game inspired by [Zetamac](https://arithmetic.zetamac.com/) and [Ranked Zetamac](https://github.com/kevinqsu/ranked-zetamac). Players in one round receive the same (randomized) ordered questions and progress independently.
+A small, local-first multiplayer math game inspired by [Zetamac](https://arithmetic.zetamac.com/) and [Ranked Zetamac](https://github.com/kevinqsu/ranked-zetamac). Players in one round receive the same (randomized) ordered questions and progress independently.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ npm test
 ## Current prototype
 
 - Guest names; private rooms by code or public rooms listed for joining and spectating.
-- Saved Light, Dark, Ocean, and Sunset themes and an SVG favicon. The home page links to a Google Form for feedback.
+- Saved Light, Emerald Dark, Midnight Blue, Violet, Ocean, and Sunset themes and an SVG favicon. The home page links to a Google Form for feedback.
 - 2–30 players per room, with 30/60/90/120 second and 3/5/10 minute rounds.
 - Shared arithmetic question sequence, independent progress, server-checked answers and scores.
 - Live leaderboard and spectator view using server-sent events. A host-only room lets the creator manage and project the game without taking a player slot or answering questions.
@@ -32,7 +32,7 @@ npm test
 - After each round, players can review answered and unanswered questions, including MCQ choices, correct answers, and time spent. Slower questions are highlighted. Answers are revealed only in results and are not sent to spectators. Free-response questions cannot be skipped to search for easier questions.
 - Results show each player's longest question time and question number, plus the room's longest. The current unanswered question counts time through the round deadline.
 - Free-response answers are checked while typing; Enter remains optional. Trig can instead use four-choice MCQ with number-key shortcuts. One wrong MCQ choice skips the question without a point; a brief overlay shows whether the choice was correct.
-- Host settings between rounds for duration, room visibility, arithmetic topics, unit-circle trig functions, and an Integration Bee of short definite integrals. Each topic has its own difficulty. Settings must be saved before the host returns to the lobby to start a round.
+- Host settings between rounds for duration, room visibility, arithmetic, trig, number bases and modulo, and an Integration Bee of short definite integrals. Each topic has its own difficulty. Settings must be saved before the host returns to the lobby to start a round.
 - Players can leave, and hosts can end a room at any time. Both actions ask for confirmation.
 - A saved room can be reopened from the home screen's Rejoin prompt. A host keeps control for 20 seconds after disconnecting; if they remain away, control passes to another connected player.
 - Rejoining or refreshing an overdue round returns results immediately, and the browser refreshes room state when its countdown reaches zero.
@@ -42,7 +42,9 @@ The maximum round length is 10 minutes. An untimed round is not offered because 
 
 The prototype uses Node's built-in HTTP server, plain browser JavaScript, and no database. It has not been packaged or validated on Director yet. A server restart clears all rooms. A returning player must use the same browser storage to reclaim their place.
 
-Arithmetic answers are whole numbers. Trig can use radians or degrees. For free response, answers can use expressions such as `1/2`, `sqrt(2)/2`, `√3/2`, `pi/6`, `2pi/3`, and parentheses; decimal equivalents also work. Degree answers can be typed as `30` or `30°`. Undefined trig values are skipped. Inverse trig includes asin, acos, and atan with principal-value answers. The host chooses MCQ or free response for all trig questions in a round; new rooms default to MCQ. MCQ uses keys 1–4 or clicks; a wrong choice advances with no point.
+Arithmetic answers are whole numbers. Trig can use radians or degrees and includes conversions between common degree and radian angles. For free response, answers can use expressions such as `1/2`, `sqrt(2)/2`, `√3/2`, `pi/6`, `2pi/3`, and parentheses; decimal equivalents also work. Degree answers can be typed as `30` or `30°`. Undefined trig values are skipped. Inverse trig includes asin, acos, and atan with principal-value answers. The host chooses MCQ or free response for all trig questions in a round; new rooms default to MCQ. MCQ uses keys 1–4 or clicks; a wrong choice advances with no point.
+
+The number-systems topic includes base conversion, addition, subtraction, multiplication, and exact division in bases 2–16, plus decimal modulo questions. Easy uses bases 2, 8, and 10; medium adds 16; hard adds 3, 5, and 12. Operations use a nondecimal base. Type only the answer digits, using A–F for hexadecimal; letter case and leading zeroes are accepted.
 
 Integration Bee offers constant, linear, and quadratic polynomials, plus substitution, integration by parts, six trig-power families, partial fractions with distinct linear factors, trapezoid and midpoint error bounds, and an inverse-trig antiderivative. Medium and hard u-substitution include scaled trig such as `sin(3x)`; hard adds phase-shifted trig and deeper polynomial and exponential chains. Difficulty also changes polynomial bounds, trig-power families, and numerical error examples; the host controls show a short description for each level. Every integral has an exact integer answer from 0 through 100, entered as a whole number. The partial-fraction examples include a constant term so the definite result stays an integer. Questions use browser-native MathML with a bundled math font. Each topic group has a Select all checkbox in the host settings.
 

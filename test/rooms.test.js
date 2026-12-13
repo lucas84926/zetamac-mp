@@ -164,6 +164,30 @@ test('host-only rooms keep the host in control without counting them as a player
   await post(`${path}/close`, { token: replacement.token });
 });
 
+test('a base-only room accepts a converted answer through the game API', async () => {
+  const host = await post('/api/rooms', { name: 'Base host', capacity: 2, duration: 30 }, 201);
+  const path = `/api/rooms/${host.code}`;
+  await post(`${path}/settings`, { token: host.token, name: 'Base practice', capacity: 2, duration: 30, public: false, settings: {
+    arithmetic: { operations: [], difficulty: 'easy' },
+    trig: { functions: [], difficulty: 'easy' },
+    bases: { types: ['conversion'], difficulty: 'medium' },
+    integration: { types: [], difficulty: 'easy' },
+  } });
+  await post(`${path}/start`, { token: host.token });
+  const ready = await get(`${path}?token=${host.token}`);
+  const realNow = Date.now;
+  let question;
+  try {
+    Date.now = () => ready.startsAt + 1000;
+    question = (await get(`${path}?token=${host.token}`)).question;
+    assert.equal(question.topic, 'bases');
+    const expected = parseInt(question.math.source, question.math.base).toString(question.math.targetBase).toUpperCase();
+    assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, answer: expected.toLowerCase() }), { correct: true });
+  } finally { Date.now = realNow; }
+  assert.equal((await get(`${path}?token=${host.token}`)).you.score, 1);
+  await post(`${path}/close`, { token: host.token });
+});
+
 test('trig MCQ choices are shared and one wrong choice skips without scoring', async () => {
   const host = await post('/api/rooms', { name: 'MCQ host', capacity: 2, duration: 30 }, 201);
   const path = `/api/rooms/${host.code}`;

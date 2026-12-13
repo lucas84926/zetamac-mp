@@ -118,6 +118,59 @@ test('trig settings generate degrees, principal inverse values, and safe MCQ cho
   }
 });
 
+test('angle conversions use exact common angles in FRQ and MCQ', () => {
+  const empty = { arithmetic: { operations: [], difficulty: 'easy' }, bases: { types: [], difficulty: 'easy' }, integration: { types: [], difficulty: 'easy' } };
+  for (const difficulty of ['easy', 'medium', 'hard']) for (const fn of ['degreesToRadians', 'radiansToDegrees']) for (const format of ['frq', 'mcq']) {
+    const settings = normalizeSettings({ ...empty, trig: { functions: [fn], difficulty, format, unit: 'radians' } });
+    for (let i = 0; i < 80; i++) {
+      const question = makeQuestion(settings);
+      assert.equal(question.math.kind, 'angleConversion');
+      assert.equal(question.topic, 'trig');
+      const input = question.math.input;
+      const expected = fn === 'degreesToRadians' ? Number(input.slice(0, -1)) * Math.PI / 180 : parseAnswer(input) * 180 / Math.PI;
+      assert.ok(Math.abs(question.answer - expected) < 1e-8, question.text);
+      assert.ok(answerMatches(question.answerLabel, question.answer, 'trig'));
+      if (format === 'mcq') {
+        assert.equal(question.choices.length, 4);
+        assert.equal(new Set(question.choices).size, 4);
+        assert.equal(question.choices[question.choiceIndex], question.answerLabel);
+      } else assert.equal(question.choices, undefined);
+      assert.equal(publicQuestion(question, i).answer, undefined);
+    }
+  }
+});
+
+test('base conversions, base arithmetic, and modulo have independently checked answers', () => {
+  const empty = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' }, integration: { types: [], difficulty: 'easy' } };
+  assert.equal(normalizeSettings({ ...empty, bases: { types: [], difficulty: 'easy' } }), null);
+  assert.equal(normalizeSettings({ ...empty, bases: { types: ['power'], difficulty: 'easy' } }), null);
+  assert.equal(normalizeSettings({ ...empty, bases: { types: ['conversion'], difficulty: 'extreme' } }), null);
+  for (const difficulty of ['easy', 'medium', 'hard']) for (const type of ['conversion', 'addition', 'subtraction', 'multiplication', 'division', 'modulo']) {
+    const settings = normalizeSettings({ ...empty, bases: { types: [type], difficulty } });
+    assert.ok(settings);
+    for (let i = 0; i < 150; i++) {
+      const question = makeQuestion(settings);
+      assert.equal(question.topic, 'bases');
+      const math = question.math;
+      let expected;
+      if (type === 'conversion') expected = parseInt(math.source, math.base).toString(math.targetBase).toUpperCase();
+      else if (type === 'modulo') expected = String(math.dividend % math.modulus);
+      else {
+        const left = parseInt(math.left, math.base), right = parseInt(math.right, math.base);
+        const value = math.symbol === '+' ? left + right : math.symbol === '−' ? left - right : math.symbol === '×' ? left * right : left / right;
+        assert.ok(Number.isInteger(value) && value >= 0, question.text);
+        expected = value.toString(math.base).toUpperCase();
+        assert.notEqual(math.base, 10);
+      }
+      assert.equal(question.answer, expected, question.text);
+      assert.equal(answerMatches(expected.toLowerCase(), question.answer, 'bases'), true);
+      assert.equal(answerMatches(`00${expected}`, question.answer, 'bases'), true);
+      assert.equal(answerMatches(`${expected}+0`, question.answer, 'bases'), false);
+      assert.equal(publicQuestion(question, i).answer, undefined);
+    }
+  }
+});
+
 test('advanced integral templates have independently checked short answers', () => {
   const base = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } };
   const bound = value => ({ '−π/4': -Math.PI / 4, '3π/4': 3 * Math.PI / 4, 'ln 2': Math.log(2), e: Math.E })[value] ?? (/^π\/(\d+)$/.test(value) ? Math.PI / Number(value.slice(2)) : Number(value));

@@ -1,13 +1,15 @@
 import { randomInt } from 'node:crypto';
 
 export const arithmeticOperations = ['addition', 'subtraction', 'multiplication', 'division'];
-export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan'];
+export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan', 'degreesToRadians', 'radiansToDegrees'];
+export const baseTypes = ['conversion', 'addition', 'subtraction', 'multiplication', 'division', 'modulo'];
 export const integrationTypes = ['constant', 'linear', 'quadratic', 'substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig'];
 export const difficulties = ['easy', 'medium', 'hard'];
 export const defaultCustomRanges = { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] };
 export const defaultSettings = {
   arithmetic: { operations: [...arithmeticOperations], difficulty: 'medium', customRanges: structuredClone(defaultCustomRanges) },
   trig: { functions: [], difficulty: 'easy', format: 'mcq', unit: 'radians' },
+  bases: { types: [], difficulty: 'easy' },
   integration: { types: [], difficulty: 'easy' },
 };
 
@@ -15,16 +17,18 @@ export function normalizeSettings(value) {
   if (!value || typeof value !== 'object') return null;
   const arithmetic = value.arithmetic;
   const trig = value.trig;
+  const bases = value.bases ?? { types: [], difficulty: 'easy' };
   const integration = value.integration ?? { types: [], difficulty: 'easy' };
-  if (!arithmetic || !trig || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(integration.types)) return null;
-  if (![...difficulties, 'custom'].includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(integration.difficulty)) return null;
+  if (!arithmetic || !trig || !bases || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(bases.types) || !Array.isArray(integration.types)) return null;
+  if (![...difficulties, 'custom'].includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(bases.difficulty) || !difficulties.includes(integration.difficulty)) return null;
   const format = trig.format ?? 'frq', unit = trig.unit ?? 'radians';
   if (!['frq', 'mcq'].includes(format) || !['radians', 'degrees'].includes(unit)) return null;
   const operations = [...new Set(arithmetic.operations)];
   const functions = [...new Set(trig.functions)];
+  const baseTopics = [...new Set(bases.types)];
   const types = [...new Set(integration.types)];
-  if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || types.some(item => !integrationTypes.includes(item))) return null;
-  if (!operations.length && !functions.length && !types.length) return null;
+  if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || baseTopics.some(item => !baseTypes.includes(item)) || types.some(item => !integrationTypes.includes(item))) return null;
+  if (!operations.length && !functions.length && !baseTopics.length && !types.length) return null;
   if (arithmetic.difficulty === 'custom' && !arithmetic.customRanges) return null;
   const customRanges = arithmetic.customRanges ?? defaultCustomRanges;
   if (!customRanges || typeof customRanges !== 'object' || Array.isArray(customRanges)) return null;
@@ -35,7 +39,7 @@ export function normalizeSettings(value) {
     const minimum = name === 'addition' || name === 'subtraction' ? 0 : 1;
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isInteger) || pair[0] < minimum || pair[1] > 10000 || pair[0] > pair[1]) return null;
   }
-  return { arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, integration: { types, difficulty: integration.difficulty } };
+  return { arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, bases: { types: baseTopics, difficulty: bases.difficulty }, integration: { types, difficulty: integration.difficulty } };
 }
 
 const ranges = {
@@ -94,6 +98,7 @@ function shuffle(items) {
   return items;
 }
 function trigQuestion(fn, difficulty, format = 'frq', unit = 'radians') {
+  if (fn === 'degreesToRadians' || fn === 'radiansToDegrees') return angleConversionQuestion(fn, difficulty, format);
   const inverse = fn.startsWith('a');
   const base = inverse ? fn.slice(1) : fn;
   const pool = difficulty === 'easy' ? angles.easy : difficulty === 'medium' ? angles.medium : [...angles.medium, ...angles.hard];
@@ -118,6 +123,61 @@ function trigQuestion(fn, difficulty, format = 'frq', unit = 'radians') {
     question.choiceIndex = choices.findIndex(([, value]) => close(value, question.answer));
   }
   return question;
+}
+
+function angleConversionQuestion(type, difficulty, format) {
+  const pool = difficulty === 'easy' ? angles.easy : difficulty === 'medium' ? angles.medium : [...angles.medium, ...angles.hard];
+  const toRadians = type === 'degreesToRadians';
+  const candidates = pool.map(([radians, multiple]) => {
+    const degrees = `${Math.round(multiple * 180)}°`;
+    return {
+      text: `${toRadians ? degrees : radians} → ${toRadians ? 'radians' : 'degrees'}`,
+      math: { kind: 'angleConversion', input: toRadians ? degrees : radians, outputUnit: toRadians ? 'rad' : 'deg' },
+      answer: toRadians ? multiple * Math.PI : Math.round(multiple * 180),
+      answerLabel: toRadians ? radians : degrees,
+      topic: 'trig',
+    };
+  });
+  const question = { ...candidates[randomInt(candidates.length)] };
+  if (format === 'mcq') {
+    question.choices = shuffle([question.answerLabel, ...shuffle(candidates.filter(item => item.answerLabel !== question.answerLabel)).slice(0, 3).map(item => item.answerLabel)]);
+    question.choiceIndex = question.choices.indexOf(question.answerLabel);
+  }
+  return question;
+}
+
+const baseProfiles = {
+  easy: { bases: [2, 8, 10], max: 31, factor: 7, modulus: 9, dividend: 60 },
+  medium: { bases: [2, 8, 10, 16], max: 127, factor: 15, modulus: 16, dividend: 250 },
+  hard: { bases: [2, 3, 5, 8, 10, 12, 16], max: 255, factor: 25, modulus: 31, dividend: 1000 },
+};
+const baseDigits = (value, base) => value.toString(base).toUpperCase();
+function baseQuestion(type, difficulty) {
+  const profile = baseProfiles[difficulty];
+  if (type === 'modulo') {
+    const modulus = randomInt(2, profile.modulus + 1);
+    const dividend = randomInt(modulus, profile.dividend + 1);
+    const answer = String(dividend % modulus);
+    return { text: `${dividend} mod ${modulus}`, math: { kind: 'modulo', dividend, modulus }, answer, topic: 'bases' };
+  }
+  const pool = type === 'conversion' ? profile.bases : profile.bases.filter(base => base !== 10);
+  const base = pool[randomInt(pool.length)];
+  if (type === 'conversion') {
+    const targets = pool.filter(value => value !== base);
+    const targetBase = targets[randomInt(targets.length)];
+    const value = randomInt(1, profile.max + 1);
+    const source = baseDigits(value, base), answer = baseDigits(value, targetBase);
+    return { text: `${source} (base ${base}) → base ${targetBase}`, math: { kind: 'conversion', source, base, targetBase }, answer, topic: 'bases' };
+  }
+  const limit = type === 'multiplication' || type === 'division' ? profile.factor : profile.max;
+  const first = randomInt(1, limit + 1), second = randomInt(1, limit + 1);
+  let left = first, right = second, result, symbol;
+  if (type === 'addition') { result = first + second; symbol = '+'; }
+  else if (type === 'subtraction') { left = Math.max(first, second); right = Math.min(first, second); result = left - right; symbol = '−'; }
+  else if (type === 'multiplication') { result = first * second; symbol = '×'; }
+  else { left = first * second; right = randomInt(2) ? first : second; result = left / right; symbol = '÷'; }
+  const leftDigits = baseDigits(left, base), rightDigits = baseDigits(right, base), answer = baseDigits(result, base);
+  return { text: `${leftDigits} ${symbol} ${rightDigits} (base ${base})`, math: { kind: 'operation', base, left: leftDigits, right: rightDigits, symbol }, answer, topic: 'bases' };
 }
 
 function integrationQuestion(type, difficulty) {
@@ -310,10 +370,11 @@ export function makeQuestion(settings = defaultSettings) {
   const choices = [
     ...settings.arithmetic.operations.map(operation => ['arithmetic', operation]),
     ...settings.trig.functions.map(fn => ['trig', fn]),
+    ...(settings.bases?.types ?? []).map(type => ['bases', type]),
     ...(settings.integration?.types ?? []).map(type => ['integration', type]),
   ];
   const [topic, type] = choices[randomInt(choices.length)];
-  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic);
+  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'bases' ? baseQuestion(type, settings.bases.difficulty) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic);
 }
 
 export function publicQuestion(question, index) {
@@ -368,6 +429,7 @@ export function parseAnswer(value) {
 }
 
 export function answerMatches(input, expected, topic = 'trig') {
+  if (topic === 'bases') return typeof input === 'string' && /^[0-9a-f]+$/i.test(input.trim()) && input.trim().replace(/^0+(?=[0-9a-f])/i, '').toUpperCase() === expected;
   const value = topic === 'arithmetic' || topic === 'integration'
     ? typeof input === 'string' && /^-?\d{1,9}$/.test(input.trim()) ? Number(input.trim()) : null
     : parseAnswer(input);

@@ -444,14 +444,14 @@ html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .topic-
 .regex-pattern{display:inline-block;margin:8px 0 17px;padding:7px 11px;border-radius:8px;background:#122b3d;border:1px solid #3b6580;color:#a6dcff;font:600 clamp(17px,2.5vw,24px) ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
 .regex-text{padding:17px 19px;border:1px solid #3b6580;border-radius:11px;background:#102331;color:#ecf5fa;font:500 clamp(18px,2.5vw,23px)/2.05 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.02em;white-space:pre-wrap;overflow-wrap:anywhere}
 .regex-text.interactive{touch-action:none;user-select:none;cursor:crosshair}
-.regex-char{position:relative;white-space:pre-wrap;border-radius:2px}
-.regex-char.selected,.regex-char.preview{background:#317ba9;color:#fff}
+.regex-match{background:#317ba9;color:#fff;border-radius:4px;cursor:default;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.regex-match.editing{background:transparent;color:inherit}
+.regex-char{position:relative;white-space:pre-wrap}
+.regex-char.selected{background:transparent;color:inherit}
 .regex-char.preview{background:#61add5;color:#09243b}
-.regex-char.edge-start{border-radius:4px 0 0 4px}
-.regex-char.edge-end{border-radius:0 4px 4px 0}
-.regex-grip{position:absolute;top:-2px;bottom:-2px;width:13px;z-index:2;cursor:ew-resize;touch-action:none}
-.regex-grip.start{left:-7px;border-left:3px solid #c4edff}
-.regex-grip.end{right:-7px;border-right:3px solid #c4edff}
+.regex-grip{position:absolute;top:-2px;bottom:-2px;width:10px;z-index:2;cursor:ew-resize;touch-action:none}
+.regex-grip.start{left:0;border-left:2px solid #c4edff}
+.regex-grip.end{right:0;border-right:2px solid #c4edff}
 .regex-instruction{margin:10px 0 16px;color:#a7bac7;font-size:12px;line-height:1.5}
 .regex-selected{display:grid;gap:8px}
 .regex-selected>span{color:#83c8ef;font-size:10px;font-weight:800;letter-spacing:.13em}
@@ -479,7 +479,7 @@ html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-pattern-label,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-selected>span{color:#176796}
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-instruction,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-empty,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-submit-row>span,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-manual,html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-review>div>small{color:var(--theme-muted)}
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-text{background:#f7fbff;color:#193748;border-color:#9ec6de}
-html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-char.selected{color:#fff}
+html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-match{color:#fff}
 html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .regex-chip{background:#d9ecf8;color:#1d5b7f}
 @media(max-width:520px){.regex-puzzle{margin-top:20px}.regex-text{padding:12px;font-size:17px}.regex-submit-row .button{width:100%}}
 

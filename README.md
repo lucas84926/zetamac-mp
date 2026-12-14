@@ -25,7 +25,7 @@ npm test
 - 2–30 players per room, with 30/60/90/120 second and 3/5/10 minute rounds.
 - Shared arithmetic question sequence, independent progress, server-checked answers and scores.
 - Live leaderboard and spectator view using server-sent events. A host-only room lets the creator manage and project the game without taking a player slot or answering questions.
-- Everyone in a room can see the host's selected topic groups and expand them to see exact types, difficulty, and trig format. A time bar tracks the remaining round time.
+- Everyone in a room can see the host's selected topic groups and expand them to see exact types, difficulty, and trig format. A time bar tracks the five-second ready countdown and the remaining round time.
 - The host-only room waits for a player before starting; if every player leaves, it returns to the lobby so others can join. The spectator view puts the progress graph beside a larger leaderboard.
 - Five-second ready countdown with the play layout visible before answers open.
 - Live progress graph with time on the horizontal axis and solved problems on the vertical axis; an enlarged recap appears after the round.
@@ -34,7 +34,7 @@ npm test
 - Consecutive correct answers build a streak. A skipped question or incorrect MCQ/regex submission resets it; typing an incorrect free-response attempt does not. Live streaks appear beside scores, and results include personal and room best streaks.
 - Results highlight the slowest question by average completed time and the most missed question by submitted-answer miss rate, when at least two players reached that question. Skips are excluded from the miss rate. Individual question times remain in private review.
 - Free-response answers are checked while typing; Enter remains optional. Trig can instead use four-choice MCQ with number-key shortcuts. One wrong MCQ choice advances without a point or using a personal skip; a brief overlay shows whether the choice was correct.
-- Experimental CS regex questions ask players to mark every whole match in a short passage. Drag across text or tap the first and last characters; selected matches have adjustable edge bars and removable chips. One submission scores the whole question. Review shows the player's spans and the correct spans.
+- Experimental CS regex questions ask players to mark every whole match in a short passage. Drag across text or tap the first and last characters; each selected match is one continuous highlight with adjustable edge bars and a removable chip. One submission scores the whole question. Review shows the player's spans and the correct spans.
 - Host settings between rounds for duration, room visibility, personal skips, arithmetic, trig, number bases and modulo, and an Integration Bee of short definite integrals. Each topic has its own difficulty. Settings must be saved before the host returns to the lobby to start a round.
 - Players can leave, and hosts can end a room at any time. Both actions ask for confirmation.
 - A saved room can be reopened from the home screen's Rejoin prompt. A host keeps control for 20 seconds after disconnecting; if they remain away, control passes to another connected player.
@@ -49,7 +49,7 @@ Arithmetic answers are whole numbers. Trig can use radians or degrees and includ
 
 The number-systems topic includes base conversion, addition, subtraction, multiplication, and exact division in bases 2–16, plus decimal modulo questions. Easy uses bases 2, 8, and 10; medium adds 16; hard adds 3, 5, and 12. Operations use a nondecimal base. Type only the answer digits, using A–F for hexadecimal; letter case and leading zeroes are accepted.
 
-Regex is off by default in the host's separate Computer Science settings section. The experimental question generator uses varied ASCII passages and a limited Python-compatible pattern set: word boundaries, character classes, quantifiers, alternation, lookahead, fixed-width lookbehind, and backreferences. Medium and hard draw from their own syntax sets. Matches are non-overlapping and never empty. Review includes a short pattern explanation. The Node server evaluates this shared subset without requiring Python at runtime; arbitrary user-supplied patterns are not executed.
+Regex is off by default in the host's separate Computer Science settings section. The experimental question generator uses varied ASCII passages and a limited Python-compatible pattern set: word boundaries, character classes, quantifiers, alternation, lookahead, fixed-width lookbehind, and backreferences. Medium and hard draw from their own syntax sets; hard favors the more advanced patterns. Matches are non-overlapping and never empty. Review includes a short pattern explanation. The Node server evaluates this shared subset without requiring Python at runtime; arbitrary user-supplied patterns are not executed.
 
 Question generation avoids exact repeats among the last 12 questions in a room, even across rounds. If custom settings allow fewer than 12 distinct prompts, it favors any prompt different from the immediately previous one; a repeat is unavoidable when only one unique prompt can be generated.
 

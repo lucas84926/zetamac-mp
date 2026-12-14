@@ -21,6 +21,7 @@ let navigationId = 0;
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const durations = [30, 60, 90, 120, 180, 300, 600];
+const readyDuration = 5;
 const durationLabel = seconds => seconds % 60 === 0 ? `${seconds / 60} ${seconds === 60 ? 'minute' : 'minutes'}` : `${seconds} seconds`;
 const formatClock = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 const sessionKey = code => `zetamac-mp:${code}`;
@@ -112,9 +113,16 @@ function selectedTopics() {
   return `<details class="room-topics"><summary><span class="topics-title">ROUND TOPICS</span><span class="topic-chips">${groups.map(([name, topics]) => `<span class="topic-chip ${name === 'Regex' ? 'cs-topic-chip' : ''}">${escape(name)}${topics.length > 1 ? ` · ${topics.length}` : ''}</span>`).join('')}</span><span class="topic-details-prompt">Details ↓</span></summary><div class="room-topic-details">${groups.map(([name, topics, detail, labels]) => `<div><strong>${escape(name)} <small>· ${escape(detail)}</small></strong><span>${escape(topics.map(topic => labels[topic] ?? topic[0].toUpperCase() + topic.slice(1)).join(' · '))}</span></div>`).join('')}</div></details>`;
 }
 function timeProgress() {
-  if (state?.room.status !== 'playing') return '';
-  const remaining = Math.max(0, Math.min(state.room.duration, (state.endsAt - (Date.now() - offset)) / 1000));
-  return `<div class="time-progress" role="progressbar" aria-label="Round time remaining" aria-valuemin="0" aria-valuemax="${state.room.duration}" aria-valuenow="${Math.ceil(remaining)}" aria-valuetext="${Math.ceil(remaining)} seconds remaining"><span style="width:${remaining / state.room.duration * 100}%"></span></div>`;
+  if (!['ready', 'playing'].includes(state?.room.status)) return '';
+  const { duration, remaining, ready } = progressTiming();
+  return `<div class="time-progress" role="progressbar" aria-label="${ready ? 'Round starts in' : 'Round time remaining'}" aria-valuemin="0" aria-valuemax="${duration}" aria-valuenow="${Math.ceil(remaining)}" aria-valuetext="${Math.ceil(remaining)} seconds ${ready ? 'until start' : 'remaining'}"><span style="width:${remaining / duration * 100}%"></span></div>`;
+}
+function progressTiming() {
+  const ready = state.room.status === 'ready';
+  const duration = ready ? readyDuration : state.room.duration;
+  const target = ready ? state.startsAt : state.endsAt;
+  const remaining = Math.max(0, Math.min(duration, (target - (Date.now() - offset)) / 1000));
+  return { duration, remaining, ready };
 }
 function clock() {
   const target = state?.room.status === 'ready' ? state.startsAt : state?.endsAt;
@@ -342,12 +350,15 @@ function currentRegexDraft() {
 }
 function regexText(text, spans, interactive = false) {
   const owner = index => spans.findIndex(([start, end]) => start <= index && index < end);
-  return `<div class="regex-text ${interactive ? 'interactive' : 'readonly'}" ${interactive ? 'data-regex-text' : ''} aria-label="${escape(text)}">${Array.from(text, (char, index) => {
+  const characters = Array.from(text, (char, index) => {
     const match = owner(index);
     const start = match >= 0 && spans[match][0] === index;
     const end = match >= 0 && spans[match][1] === index + 1;
-    return `<span class="regex-char ${match >= 0 ? 'selected' : ''} ${start ? 'edge-start' : ''} ${end ? 'edge-end' : ''}" ${interactive ? `data-regex-char="${index}" title="Character ${index + 1}"` : ''}>${escape(char)}${interactive && start ? `<span class="regex-grip start" data-regex-grip="start" data-range="${match}" aria-label="Drag match start"></span>` : ''}${interactive && end ? `<span class="regex-grip end" data-regex-grip="end" data-range="${match}" aria-label="Drag match end"></span>` : ''}</span>`;
-  }).join('')}</div>`;
+    const open = start ? `<span class="regex-match" data-regex-match="${match}">` : '';
+    const close = end ? '</span>' : '';
+    return `${open}<span class="regex-char ${match >= 0 ? 'selected' : ''}" ${interactive ? `data-regex-char="${index}" title="Character ${index + 1}"` : ''}>${escape(char)}${interactive && start ? `<span class="regex-grip start" data-regex-grip="start" data-range="${match}" aria-label="Drag match start"></span>` : ''}${interactive && end ? `<span class="regex-grip end" data-regex-grip="end" data-range="${match}" aria-label="Drag match end"></span>` : ''}</span>${close}`;
+  }).join('');
+  return `<div class="regex-text ${interactive ? 'interactive' : 'readonly'}" ${interactive ? 'data-regex-text' : ''} aria-label="${escape(text)}">${characters}</div>`;
 }
 function regexControls(question) {
   const draft = currentRegexDraft();
@@ -372,6 +383,7 @@ function addRegexSpan(start, end, replaceIndex = -1) {
 function paintRegexPreview(start, end, excludeRange = -1) {
   const text = document.querySelector('[data-regex-text]');
   if (!text) return;
+  for (const match of text.querySelectorAll('[data-regex-match]')) match.classList.toggle('editing', Number(match.dataset.regexMatch) === excludeRange);
   for (const char of text.querySelectorAll('[data-regex-char]')) {
     const index = Number(char.dataset.regexChar);
     char.classList.toggle('selected', currentRegexDraft().spans.some(([left, right], owner) => owner !== excludeRange && left <= index && index < right));
@@ -415,7 +427,7 @@ const difficultyDescriptions = {
   arithmetic: { easy: '2–20 for +/−; factors 2–12.', medium: '2–100 for +/−; factors up to 12 × 100.', hard: '2–300 for +/−; factors up to 20 × 200.', custom: 'Choose your own operand and factor ranges below.' },
   trig: { easy: 'First-quadrant unit-circle angles.', medium: 'Standard angles around the full circle.', hard: 'Full circle, negative angles, and angles beyond 2π.' },
   bases: { easy: 'Bases 2, 8, 10; values to 31 and small remainders.', medium: 'Adds base 16; values to 127 and larger remainders.', hard: 'Adds bases 3, 5, and 12; values to 255 and tougher modulo.' },
-  regex: { easy: 'Word endings, two-digit numbers, and capitalized words.', medium: 'Exact word lengths, alternation, prefixes, and code formats.', hard: 'Lookahead, lookbehind, backreferences, and negated classes.' },
+  regex: { easy: 'Word endings, two-digit numbers, and capitalized words.', medium: 'Exact word lengths, alternation, prefixes, and code formats.', hard: 'Favors lookbehind, backreferences, negative lookahead, and negated classes.' },
   integration: { easy: 'Polynomial bounds to 3; basic u-sub; odd trig families I and III; quadratic error bounds.', medium: 'Bounds to 4; scaled trig u-sub (including sin(3x)); trig families I–IV.', hard: 'Bounds to 5; phase-shifted trig and deeper polynomial/exp u-sub; all six trig families.' },
 };
 function updateDifficultySummaries(form) {
@@ -681,6 +693,12 @@ document.addEventListener('pointerdown', event => {
   const char = event.target.closest('[data-regex-char]');
   if (!char || state?.room.status !== 'playing' || state.question?.topic !== 'regex') return;
   const grip = event.target.closest('[data-regex-grip]');
+  if (char.closest('[data-regex-match]') && !grip) {
+    currentRegexDraft().anchor = null;
+    paintRegexPreview(-1, -1);
+    event.preventDefault();
+    return;
+  }
   regexPointer = { id: event.pointerId, key: currentRegexDraft().key, start: Number(char.dataset.regexChar), index: Number(char.dataset.regexChar), mode: grip?.dataset.regexGrip ?? 'new', range: grip ? Number(grip.dataset.range) : -1, moved: false };
   char.closest('[data-regex-text]')?.setPointerCapture(event.pointerId);
   event.preventDefault();
@@ -763,12 +781,12 @@ setInterval(() => {
   if (state?.room.status !== 'playing' && state?.room.status !== 'ready') return;
   document.querySelectorAll('[data-clock]').forEach(node => { node.textContent = clock(); });
   const progress = document.querySelector('.time-progress');
-  if (progress && state.room.status === 'playing') {
-    const remaining = Math.max(0, Math.min(state.room.duration, (state.endsAt - (Date.now() - offset)) / 1000));
+  if (progress) {
+    const { duration, remaining, ready } = progressTiming();
     progress.setAttribute('aria-valuenow', String(Math.ceil(remaining)));
-    progress.setAttribute('aria-valuetext', `${Math.ceil(remaining)} seconds remaining`);
+    progress.setAttribute('aria-valuetext', `${Math.ceil(remaining)} seconds ${ready ? 'until start' : 'remaining'}`);
     const fill = progress.firstElementChild;
-    if (fill) fill.style.width = `${remaining / state.room.duration * 100}%`;
+    if (fill) fill.style.width = `${remaining / duration * 100}%`;
   }
   const phaseEnd = state.room.status === 'ready' ? state.startsAt : state.endsAt;
   if (Date.now() - offset >= phaseEnd) {

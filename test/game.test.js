@@ -322,6 +322,16 @@ test('medium and hard regex use distinct syntax and shared questions avoid recen
   }
 });
 
+test('hard regex favors advanced syntax', () => {
+  const settings = normalizeSettings({ arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' }, regex: { enabled: true, difficulty: 'hard' } });
+  let advanced = 0;
+  for (let i = 0; i < 1000; i++) {
+    const pattern = makeQuestion(settings).pattern;
+    if (pattern.includes('(?<=') || pattern.includes('\\1') || pattern.includes('(?!') || pattern.includes('[^aeiou')) advanced++;
+  }
+  assert.ok(advanced >= 750, `expected at least 75% advanced patterns; saw ${advanced / 10}%`);
+});
+
 test('integration questions have correctly evaluated integer answers at every level', () => {
   for (const difficulty of ['easy', 'medium', 'hard']) {
     for (const type of ['constant', 'linear', 'quadratic']) {

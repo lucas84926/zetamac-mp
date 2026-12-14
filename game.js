@@ -383,10 +383,10 @@ const regexFamilies = [
   { level: 'medium', pattern: String.raw`\b[A-Z]{2}\d{2}\b`, explanation: 'Match a whole code with two uppercase letters and exactly two digits.', hits: ['AB12', 'CS42', 'AI24', 'ZX90', 'LM38', 'UV57', 'QR16', 'NO64'], misses: ['A12', 'ABC12', 'AB123', 'cs42', 'book', 'wind', 'AI2', 'LM9'] },
   { level: 'hard', pattern: String.raw`\b(?:re|un)\w+\b`, explanation: 'Match whole words beginning with re or un, followed by one or more word characters.', hits: ['redo', 'unfold', 'rewrite', 'unlock', 'replay', 'unpack', 'recheck', 'untie'], misses: ['garden', 'river', 'quiet', 'stone', 'paper', 'cloud', 'field', 'wind'] },
   { level: 'hard', pattern: String.raw`\b\w+(?=,)`, explanation: 'The lookahead requires a comma immediately after the word, but the comma is outside the match.', hits: ['cloud,', 'river,', 'stone,', 'paper,', 'wind,', 'garden,', 'field,', 'moon,'], misses: ['garden', 'quiet', 'book', 'window', 'lamp', 'safe', 'tree', 'blue'] },
-  { level: 'hard', pattern: String.raw`\b([a-z]+)\s+\1\b`, explanation: 'The capture group stores a lowercase word; the backreference matches that same word again after whitespace.', hits: ['echo echo', 'blue blue', 'wind wind', 'rain rain', 'tree tree', 'book book'], misses: ['echo blue', 'wind rain', 'blue tree', 'book wind', 'quiet', 'stone', 'paper', 'cloud'] },
-  { level: 'hard', pattern: String.raw`(?<=#)[A-F0-9]{2}\b`, explanation: 'The lookbehind requires a # before two hexadecimal characters. The # itself is not part of the match.', hits: ['#A2', '#F9', '#0C', '#D4', '#3B', '#E7'], misses: ['#G2', 'A2', '#A22', '#5', 'river', 'paper', 'cloud', 'wind'] },
-  { level: 'hard', pattern: String.raw`\b(?!un)[a-z]{4}\b`, explanation: 'The negative lookahead excludes four-letter lowercase words that begin with un.', hits: ['wind', 'rain', 'book', 'tree', 'lamp', 'safe'], misses: ['undo', 'unit', 'river', 'cloud', 'stone', 'paper', 'garden', 'quiet'] },
-  { level: 'hard', pattern: String.raw`\b[^aeiou\W]{3,}\b`, explanation: 'The negated class excludes lowercase vowels and non-word characters. In these passages, vowel-free words can match.', hits: ['rhythm', 'crypt', 'glyph', 'sylph', 'myrrh', 'lynx'], misses: ['river', 'quiet', 'stone', 'paper', 'cloud', 'garden', 'field', 'wind'] },
+  { level: 'hard', weight: 4, pattern: String.raw`\b([a-z]+)\s+\1\b`, explanation: 'The capture group stores a lowercase word; the backreference matches that same word again after whitespace.', hits: ['echo echo', 'blue blue', 'wind wind', 'rain rain', 'tree tree', 'book book'], misses: ['echo blue', 'wind rain', 'blue tree', 'book wind', 'quiet', 'stone', 'paper', 'cloud'] },
+  { level: 'hard', weight: 4, pattern: String.raw`(?<=#)[A-F0-9]{2}\b`, explanation: 'The lookbehind requires a # before two hexadecimal characters. The # itself is not part of the match.', hits: ['#A2', '#F9', '#0C', '#D4', '#3B', '#E7'], misses: ['#G2', 'A2', '#A22', '#5', 'river', 'paper', 'cloud', 'wind'] },
+  { level: 'hard', weight: 3, pattern: String.raw`\b(?!un)[a-z]{4}\b`, explanation: 'The negative lookahead excludes four-letter lowercase words that begin with un.', hits: ['wind', 'rain', 'book', 'tree', 'lamp', 'safe'], misses: ['undo', 'unit', 'river', 'cloud', 'stone', 'paper', 'garden', 'quiet'] },
+  { level: 'hard', weight: 3, pattern: String.raw`\b[^aeiou\W]{3,}\b`, explanation: 'The negated class excludes lowercase vowels and non-word characters. In these passages, vowel-free words can match.', hits: ['rhythm', 'crypt', 'glyph', 'sylph', 'myrrh', 'lynx'], misses: ['river', 'quiet', 'stone', 'paper', 'cloud', 'garden', 'field', 'wind'] },
 ];
 const regexFrames = [
   words => `The note listed ${words.join(', ')}.`,
@@ -397,8 +397,10 @@ const regexFrames = [
 ];
 function regexQuestion(difficulty) {
   const allowed = regexFamilies.filter(family => family.level === difficulty);
+  const totalWeight = allowed.reduce((sum, family) => sum + (family.weight ?? 1), 0);
   for (let attempt = 0; attempt < 30; attempt++) {
-    const family = allowed[randomInt(allowed.length)];
+    let roll = randomInt(totalWeight);
+    const family = allowed.find(item => (roll -= (item.weight ?? 1)) < 0);
     const hits = shuffle([...family.hits]).slice(0, 2 + randomInt(2));
     const misses = shuffle([...family.misses]).slice(0, 3 + randomInt(2));
     const words = shuffle([...hits, ...misses]);

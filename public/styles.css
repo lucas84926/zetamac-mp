@@ -414,6 +414,15 @@ html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .leader
 .confetti i{position:absolute;left:50%;top:16%;width:8px;height:13px;border-radius:2px;background:hsl(var(--hue) 82% 62%);opacity:0;animation:confetti-fall 2.1s var(--delay) ease-out forwards}
 @keyframes confetti-fall{0%{opacity:0;transform:translate(0,0) rotate(0)}12%{opacity:1}75%{opacity:1}100%{opacity:0;transform:translate(var(--x),78vh) rotate(var(--turn))}}
 @media(prefers-reduced-motion:reduce){.results-card,.confetti i{animation:none}}
+.hero-topic-rotator{display:inline-grid;vertical-align:baseline;color:var(--night-accent)}
+.hero-topic-rotator>span{grid-area:1/1;opacity:0;animation:hero-topic-cycle 15s linear infinite}
+.hero-topic-rotator>span:nth-child(2){animation-delay:-12s}
+.hero-topic-rotator>span:nth-child(3){animation-delay:-9s}
+.hero-topic-rotator>span:nth-child(4){animation-delay:-6s}
+.hero-topic-rotator>span:nth-child(5){animation-delay:-3s}
+@keyframes hero-topic-cycle{0%,16%{opacity:1;transform:translateY(0)}20%,96%{opacity:0;transform:translateY(-.15em)}100%{opacity:1;transform:translateY(0)}}
+html:is([data-theme="light"],[data-theme="ocean"],[data-theme="sunset"]) .hero-topic-rotator{color:var(--theme-accent)}
+@media(prefers-reduced-motion:reduce){.hero-topic-rotator>span{animation:none}.hero-topic-rotator>span:first-child{opacity:1}}
 
 .subject-divider{margin:5px 0 -5px;color:var(--control-accent);font-size:11px;font-weight:800;letter-spacing:.16em}
 .subject-divider.cs-divider{display:flex;align-items:center;gap:12px;margin-top:8px;color:#83c8ef}

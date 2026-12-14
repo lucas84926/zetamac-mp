@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeQuestion, parseAnswer, answerMatches, normalizeSettings, publicQuestion } from '../game.js';
+import { makeQuestion, makeFreshQuestion, parseAnswer, answerMatches, normalizeSettings, publicQuestion } from '../game.js';
 
 test('generated arithmetic has whole-number answers', () => {
   for (let i = 0; i < 500; i++) {
@@ -260,6 +260,66 @@ test('settings require a question type and generate only selected topics', () =>
   }
   const additionOnly = normalizeSettings({ arithmetic: { operations: ['addition'], difficulty: 'hard' }, trig: { functions: [], difficulty: 'easy' } });
   for (let i = 0; i < 100; i++) assert.match(makeQuestion(additionOnly).text, / \+ /);
+});
+
+test('regex questions have nonempty whole-match spans and keep answers private', () => {
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    const settings = normalizeSettings({
+      arithmetic: { operations: [], difficulty: 'easy' },
+      trig: { functions: [], difficulty: 'easy' },
+      regex: { enabled: true, difficulty },
+    });
+    assert.ok(settings);
+    for (let i = 0; i < 600; i++) {
+      const question = makeQuestion(settings);
+      assert.equal(question.topic, 'regex');
+      assert.match(question.text, /^[\x20-\x7e]+$/);
+      assert.ok(question.answer.length >= 1 && question.answer.length <= 6);
+      assert.deepEqual(question.answer, [...question.text.matchAll(new RegExp(question.pattern, 'g'))].map(match => [match.index, match.index + match[0].length]));
+      assert.ok(question.answer.every(([start, end]) => end > start));
+      assert.equal(publicQuestion(question, i).answer, undefined);
+      assert.equal(publicQuestion(question, i).explanation, undefined);
+      assert.ok(question.explanation.length > 20);
+    }
+  }
+  assert.equal(normalizeSettings({ arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' }, regex: { enabled: true, difficulty: 'expert' } }), null);
+});
+
+test('medium and hard regex use distinct syntax and shared questions avoid recent repeats', () => {
+  const patterns = {};
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    const settings = normalizeSettings({ arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' }, regex: { enabled: true, difficulty } });
+    const history = [];
+    patterns[difficulty] = new Set();
+    for (let i = 0; i < 180; i++) {
+      const question = makeFreshQuestion(settings, history);
+      const key = `${question.pattern}:${question.text}`;
+      assert.equal(history.slice(-12).some(previous => `${previous.pattern}:${previous.text}` === key), false);
+      patterns[difficulty].add(question.pattern);
+      history.push(question);
+    }
+  }
+  assert.equal([...patterns.hard].some(pattern => pattern.includes('(?<=')), true);
+  assert.equal([...patterns.hard].some(pattern => pattern.includes('\\1')), true);
+  assert.equal([...patterns.hard].some(pattern => pattern.includes('(?!')), true);
+  assert.equal([...patterns.medium].some(pattern => patterns.easy.has(pattern)), false);
+  assert.equal([...patterns.hard].some(pattern => patterns.medium.has(pattern) || patterns.easy.has(pattern)), false);
+
+  const groups = [
+    { arithmetic: { operations: ['addition'], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } },
+    { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: ['sin'], difficulty: 'medium', format: 'mcq', unit: 'radians' } },
+    { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' }, bases: { types: ['conversion'], difficulty: 'medium' } },
+    { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' }, integration: { types: ['substitution'], difficulty: 'hard' } },
+  ];
+  for (const group of groups) {
+    const settings = normalizeSettings(group);
+    let previous = makeFreshQuestion(settings);
+    for (let i = 0; i < 100; i++) {
+      const next = makeFreshQuestion(settings, [previous]);
+      assert.notEqual(`${next.topic}:${next.text}`, `${previous.topic}:${previous.text}`);
+      previous = next;
+    }
+  }
 });
 
 test('integration questions have correctly evaluated integer answers at every level', () => {

@@ -4,23 +4,30 @@ export const arithmeticOperations = ['addition', 'subtraction', 'multiplication'
 export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan', 'degreesToRadians', 'radiansToDegrees'];
 export const baseTypes = ['conversion', 'addition', 'subtraction', 'multiplication', 'division', 'modulo'];
 export const integrationTypes = ['constant', 'linear', 'quadratic', 'substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig'];
+export const regexDifficulties = ['easy', 'medium', 'hard'];
 export const difficulties = ['easy', 'medium', 'hard'];
 export const defaultCustomRanges = { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] };
 export const defaultSettings = {
+  skipLimit: 2,
   arithmetic: { operations: [...arithmeticOperations], difficulty: 'medium', customRanges: structuredClone(defaultCustomRanges) },
   trig: { functions: [], difficulty: 'easy', format: 'mcq', unit: 'radians' },
   bases: { types: [], difficulty: 'easy' },
   integration: { types: [], difficulty: 'easy' },
+  regex: { enabled: false, difficulty: 'easy' },
 };
 
 export function normalizeSettings(value) {
   if (!value || typeof value !== 'object') return null;
+  const skipLimit = value.skipLimit ?? 2;
+  if (!Number.isInteger(skipLimit) || skipLimit < 0 || skipLimit > 10) return null;
   const arithmetic = value.arithmetic;
   const trig = value.trig;
   const bases = value.bases ?? { types: [], difficulty: 'easy' };
   const integration = value.integration ?? { types: [], difficulty: 'easy' };
+  const regex = value.regex ?? { enabled: false, difficulty: 'easy' };
   if (!arithmetic || !trig || !bases || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(bases.types) || !Array.isArray(integration.types)) return null;
   if (![...difficulties, 'custom'].includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(bases.difficulty) || !difficulties.includes(integration.difficulty)) return null;
+  if (typeof regex.enabled !== 'boolean' || !regexDifficulties.includes(regex.difficulty)) return null;
   const format = trig.format ?? 'frq', unit = trig.unit ?? 'radians';
   if (!['frq', 'mcq'].includes(format) || !['radians', 'degrees'].includes(unit)) return null;
   const operations = [...new Set(arithmetic.operations)];
@@ -28,7 +35,7 @@ export function normalizeSettings(value) {
   const baseTopics = [...new Set(bases.types)];
   const types = [...new Set(integration.types)];
   if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || baseTopics.some(item => !baseTypes.includes(item)) || types.some(item => !integrationTypes.includes(item))) return null;
-  if (!operations.length && !functions.length && !baseTopics.length && !types.length) return null;
+  if (!operations.length && !functions.length && !baseTopics.length && !types.length && !regex.enabled) return null;
   if (arithmetic.difficulty === 'custom' && !arithmetic.customRanges) return null;
   const customRanges = arithmetic.customRanges ?? defaultCustomRanges;
   if (!customRanges || typeof customRanges !== 'object' || Array.isArray(customRanges)) return null;
@@ -39,7 +46,7 @@ export function normalizeSettings(value) {
     const minimum = name === 'addition' || name === 'subtraction' ? 0 : 1;
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isInteger) || pair[0] < minimum || pair[1] > 10000 || pair[0] > pair[1]) return null;
   }
-  return { arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, bases: { types: baseTopics, difficulty: bases.difficulty }, integration: { types, difficulty: integration.difficulty } };
+  return { skipLimit, arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, bases: { types: baseTopics, difficulty: bases.difficulty }, integration: { types, difficulty: integration.difficulty }, regex: { enabled: regex.enabled, difficulty: regex.difficulty } };
 }
 
 const ranges = {
@@ -366,19 +373,75 @@ function advancedIntegrationQuestion(type, difficulty) {
   return { text: `∫_${lower}^${upper} ${integrand} dx`, math: { lower, upper, ...math }, answer, topic: 'integration' };
 }
 
+const regexFamilies = [
+  { level: 'easy', pattern: String.raw`\b\w+ing\b`, explanation: 'Find whole words ending in “ing”. Word boundaries keep neighboring letters out.', hits: ['singing', 'running', 'hiking', 'drawing', 'reading', 'coding', 'walking', 'thinking'], misses: ['wind', 'safe', 'river', 'quiet', 'cloud', 'stone', 'paper', 'field'] },
+  { level: 'easy', pattern: String.raw`\b\d{2}\b`, explanation: 'Find whole two-digit numbers. A single digit or part of a longer number does not count.', hits: ['12', '24', '37', '48', '63', '75', '86', '91'], misses: ['4', '7', '105', '204', '8', '300', '6', '101'] },
+  { level: 'easy', pattern: String.raw`\b[A-Z][a-z]+\b`, explanation: 'Find words with one uppercase letter followed by lowercase letters. The first word of the sentence can count.', hits: ['Mira', 'Avery', 'Lena', 'Nora', 'Felix', 'Robin', 'Sofia', 'Lucas'], misses: ['river', 'garden', 'quiet', 'D7', 'wind', 'paper', 'NASA', 'cloud'] },
+  { level: 'medium', pattern: String.raw`\b(?:cat|dog|fox)s?\b`, explanation: 'Match cat, dog, or fox, optionally followed by “s”. The whole word must fit.', hits: ['cat', 'dogs', 'fox', 'cats', 'dog'], misses: ['cattle', 'dogma', 'foxglove', 'bird', 'horse', 'dogged', 'catalog', 'mouse'] },
+  { level: 'medium', pattern: String.raw`\b[a-z]{4}\b`, explanation: 'Match whole lowercase words of exactly four letters.', hits: ['wind', 'safe', 'moon', 'tree', 'lamp', 'rain', 'book', 'blue'], misses: ['river', 'a', 'garden', 'quiet', 'stone', 'cloud', 'field', 'sun'] },
+  { level: 'medium', pattern: String.raw`\b(?:pre|post)[a-z]+\b`, explanation: 'Match whole lowercase words beginning with pre or post and followed by at least one letter.', hits: ['preview', 'preheat', 'prepare', 'postpone', 'postcard', 'postscript'], misses: ['station', 'moment', 'pencil', 'garden', 'river', 'paper', 'cloud', 'wind'] },
+  { level: 'medium', pattern: String.raw`\b[A-Z]{2}\d{2}\b`, explanation: 'Match a whole code with two uppercase letters and exactly two digits.', hits: ['AB12', 'CS42', 'AI24', 'ZX90', 'LM38', 'UV57', 'QR16', 'NO64'], misses: ['A12', 'ABC12', 'AB123', 'cs42', 'book', 'wind', 'AI2', 'LM9'] },
+  { level: 'hard', pattern: String.raw`\b(?:re|un)\w+\b`, explanation: 'Match whole words beginning with re or un, followed by one or more word characters.', hits: ['redo', 'unfold', 'rewrite', 'unlock', 'replay', 'unpack', 'recheck', 'untie'], misses: ['garden', 'river', 'quiet', 'stone', 'paper', 'cloud', 'field', 'wind'] },
+  { level: 'hard', pattern: String.raw`\b\w+(?=,)`, explanation: 'The lookahead requires a comma immediately after the word, but the comma is outside the match.', hits: ['cloud,', 'river,', 'stone,', 'paper,', 'wind,', 'garden,', 'field,', 'moon,'], misses: ['garden', 'quiet', 'book', 'window', 'lamp', 'safe', 'tree', 'blue'] },
+  { level: 'hard', pattern: String.raw`\b([a-z]+)\s+\1\b`, explanation: 'The capture group stores a lowercase word; the backreference matches that same word again after whitespace.', hits: ['echo echo', 'blue blue', 'wind wind', 'rain rain', 'tree tree', 'book book'], misses: ['echo blue', 'wind rain', 'blue tree', 'book wind', 'quiet', 'stone', 'paper', 'cloud'] },
+  { level: 'hard', pattern: String.raw`(?<=#)[A-F0-9]{2}\b`, explanation: 'The lookbehind requires a # before two hexadecimal characters. The # itself is not part of the match.', hits: ['#A2', '#F9', '#0C', '#D4', '#3B', '#E7'], misses: ['#G2', 'A2', '#A22', '#5', 'river', 'paper', 'cloud', 'wind'] },
+  { level: 'hard', pattern: String.raw`\b(?!un)[a-z]{4}\b`, explanation: 'The negative lookahead excludes four-letter lowercase words that begin with un.', hits: ['wind', 'rain', 'book', 'tree', 'lamp', 'safe'], misses: ['undo', 'unit', 'river', 'cloud', 'stone', 'paper', 'garden', 'quiet'] },
+  { level: 'hard', pattern: String.raw`\b[^aeiou\W]{3,}\b`, explanation: 'The negated class excludes lowercase vowels and non-word characters. In these passages, vowel-free words can match.', hits: ['rhythm', 'crypt', 'glyph', 'sylph', 'myrrh', 'lynx'], misses: ['river', 'quiet', 'stone', 'paper', 'cloud', 'garden', 'field', 'wind'] },
+];
+const regexFrames = [
+  words => `The note listed ${words.join(', ')}.`,
+  words => `On the board: ${words.join(' / ')}.`,
+  words => `The message read ${words.join(' ')}.`,
+  words => `Inside the box were ${words.join(', ')}.`,
+  words => `At noon, they found ${words.join(' / ')}.`,
+];
+function regexQuestion(difficulty) {
+  const allowed = regexFamilies.filter(family => family.level === difficulty);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const family = allowed[randomInt(allowed.length)];
+    const hits = shuffle([...family.hits]).slice(0, 2 + randomInt(2));
+    const misses = shuffle([...family.misses]).slice(0, 3 + randomInt(2));
+    const words = shuffle([...hits, ...misses]);
+    const text = family.pattern.includes('(?=,)') ? `The message read ${words.join(' ')}.` : regexFrames[randomInt(regexFrames.length)](words);
+    const answer = [...text.matchAll(new RegExp(family.pattern, 'g'))].map(match => [match.index, match.index + match[0].length]);
+    if (answer.length >= 1 && answer.length <= 6 && answer.every(([start, end]) => end > start)) {
+      return { topic: 'regex', text, pattern: family.pattern, explanation: family.explanation, answer };
+    }
+  }
+  throw new Error('Could not generate a regex question.');
+}
+
 export function makeQuestion(settings = defaultSettings) {
   const choices = [
     ...settings.arithmetic.operations.map(operation => ['arithmetic', operation]),
     ...settings.trig.functions.map(fn => ['trig', fn]),
     ...(settings.bases?.types ?? []).map(type => ['bases', type]),
     ...(settings.integration?.types ?? []).map(type => ['integration', type]),
+    ...(settings.regex?.enabled ? [['regex', 'matches']] : []),
   ];
   const [topic, type] = choices[randomInt(choices.length)];
-  return topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'bases' ? baseQuestion(type, settings.bases.difficulty) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic);
+  return topic === 'regex' ? regexQuestion(settings.regex.difficulty) : topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'bases' ? baseQuestion(type, settings.bases.difficulty) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic);
+}
+
+const questionKey = question => `${question.topic}\u0000${question.pattern ?? ''}\u0000${question.text}`;
+export function makeFreshQuestion(settings, history = []) {
+  const recent = history.slice(-12).map(questionKey);
+  const recentKeys = new Set(recent);
+  const lastKey = recent.at(-1);
+  let alternate = null;
+  let question;
+  for (let attempt = 0; attempt < 96; attempt++) {
+    question = makeQuestion(settings);
+    const key = questionKey(question);
+    if (!recentKeys.has(key)) return question;
+    if (key !== lastKey && !alternate) alternate = question;
+  }
+  // A tightly constrained custom range can have fewer than 12 distinct questions.
+  return alternate ?? question;
 }
 
 export function publicQuestion(question, index) {
-  return { text: question.text, math: question.math, choices: question.choices, topic: question.topic, index };
+  return { text: question.text, math: question.math, choices: question.choices, pattern: question.pattern, topic: question.topic, index };
 }
 
 // A deliberately small arithmetic expression parser. It never evaluates JavaScript.

@@ -8,6 +8,11 @@ let notice = '';
 let settingsOpen = false;
 let lastAttemptedKey = '';
 let choicePending = false;
+let skipPending = false;
+let celebratedRoundId = null;
+let regexDraft = null;
+let regexPointer = null;
+let regexPending = false;
 let choiceFeedback = null;
 let rejoinDismissed = false;
 let phaseRefreshInFlight = false;
@@ -43,10 +48,10 @@ function header() {
   return `<header class="topbar"><a class="brand" href="#"><span class="brand-mark">∑</span> Zetamac MP</a><div class="topbar-actions"><label class="theme-picker"><span>Theme</span><select aria-label="Theme" data-theme-select>${Object.entries({ light: 'Light', dark: 'Dark · Emerald', midnight: 'Midnight blue', violet: 'Violet', ocean: 'Ocean', sunset: 'Sunset' }).map(([value, label]) => `<option value="${value}" ${theme() === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div></header>`;
 }
 function homeHero() {
-  return `<section class="hero"><div class="eyebrow">ZETAMAC, MULTIPLAYER</div><h1>Math rounds with friends.</h1><p>Pick arithmetic, trig, number bases, or integrals. Race through the same questions at your own pace.</p></section>`;
+  return `<section class="hero"><div class="eyebrow">ZETAMAC, MULTIPLAYER</div><h1>Quick rounds with friends.</h1><p>Race through math and experimental CS questions at your own pace.</p></section>`;
 }
 function homeDetails() {
-  return `<section class="topics-panel" aria-labelledby="topics-title"><div class="eyebrow">CHOOSE YOUR PRACTICE</div><h2 id="topics-title">Topics for every round</h2><div class="topics-grid"><div class="topic-card"><span>01 / ORIGINAL ZETAMAC</span><h3>Arithmetic</h3><p>Addition, subtraction, multiplication, and division with whole-number answers.</p></div><div class="topic-card"><span>02 / AP PRECALCULUS</span><h3>Trigonometry</h3><p>Unit-circle, inverse trig, and degree/radian conversions. Choose MCQ or typed answers.</p></div><div class="topic-card"><span>03 / AP CALCULUS</span><h3>Definite integrals</h3><p>Polynomials, substitution, parts, six trig power families, partial fractions, and error estimates.</p></div><div class="topic-card"><span>04 / NUMBER SYSTEMS</span><h3>Bases & modulo</h3><p>Convert between bases, calculate with base 2–16 digits, and practice quick remainders.</p></div></div></section><section class="about-panel" aria-labelledby="about-title"><div class="about-heading"><div class="eyebrow">ABOUT THE PROJECT</div><h2 id="about-title">Practice math together</h2></div><p>Inspired by <a href="https://arithmetic.zetamac.com/"><u>Zetamac</u></a> and <a href="https://github.com/kevinqsu/ranked-zetamac"><u>Ranked Zetamac</u></a>, this project puts fast math practice in a shared room. The host picks topics and a timer; players follow live scores and review their answers afterward. Rooms are temporary and need no account.</p></section><section class="feedback-panel" aria-labelledby="feedback-title"><div><div class="eyebrow">HELP SHAPE THE GAME</div><h2 id="feedback-title">Ideas or bugs?</h2><p>Suggest a feature, report a problem, or tell us which questions need work.</p></div><a class="button secondary" href="https://docs.google.com/forms/d/e/1FAIpQLSe0Oh3o0cniLVN_28wEhq749ogHHlKnhXB6aex-Qp_I2hm2Cg/viewform" target="_blank" rel="noopener noreferrer">Provide feedback ↗</a></section>`;
+  return `<section class="topics-panel" aria-labelledby="topics-title"><div class="eyebrow">CHOOSE YOUR PRACTICE</div><h2 id="topics-title">Topics for every round</h2><div class="topics-grid"><div class="topic-card"><span>01 / ORIGINAL ZETAMAC</span><h3>Arithmetic</h3><p>Addition, subtraction, multiplication, and division with whole-number answers.</p></div><div class="topic-card"><span>02 / AP PRECALCULUS</span><h3>Trigonometry</h3><p>Unit-circle, inverse trig, and degree/radian conversions. Choose MCQ or typed answers.</p></div><div class="topic-card"><span>03 / AP CALCULUS</span><h3>Definite integrals</h3><p>Polynomials, substitution, parts, six trig power families, partial fractions, and error estimates.</p></div><div class="topic-card"><span>04 / NUMBER SYSTEMS</span><h3>Bases & modulo</h3><p>Convert between bases, calculate with base 2–16 digits, and practice quick remainders.</p></div><div class="topic-card cs-card"><span>05 / EXPERIMENTAL CS</span><h3>Regex matching</h3><p>Read a Python-style pattern and select every match in a short passage.</p></div></div></section><section class="about-panel" aria-labelledby="about-title"><div class="about-heading"><div class="eyebrow">ABOUT THE PROJECT</div><h2 id="about-title">Practice together</h2></div><p>Inspired by <a href="https://arithmetic.zetamac.com/"><u>Zetamac</u></a> and <a href="https://github.com/kevinqsu/ranked-zetamac"><u>Ranked Zetamac</u></a>, this project puts fast practice in a shared room, with math and experimental CS topics. The host picks topics and a timer; players follow live scores and review their answers afterward. Rooms are temporary and need no account.</p></section><section class="feedback-panel" aria-labelledby="feedback-title"><div><div class="eyebrow">HELP SHAPE THE GAME</div><h2 id="feedback-title">Ideas or bugs?</h2><p>Suggest a feature, report a problem, or tell us which questions need work.</p></div><a class="button secondary" href="https://docs.google.com/forms/d/e/1FAIpQLSe0Oh3o0cniLVN_28wEhq749ogHHlKnhXB6aex-Qp_I2hm2Cg/viewform" target="_blank" rel="noopener noreferrer">Provide feedback ↗</a></section>`;
 }
 function home() {
   roomCode = null; state = null; spectator = false;
@@ -93,7 +98,23 @@ async function loadPublicRooms() {
 }
 function toast() { return notice ? `<div class="toast" role="status">${escape(notice)} <button type="button" data-action="dismiss" aria-label="Dismiss">×</button></div>` : ''; }
 function leaderboard() {
-  return `<div class="leaderboard">${state.leaderboard.map(p => `<div class="leader-row ${state.you?.id === p.id ? 'self' : ''}"><span class="rank">${String(p.rank).padStart(2, '0')}</span><span class="person"><span class="dot ${p.connected ? 'online' : ''}"></span>${escape(p.name)}${state.hostId === p.id ? '<small>HOST</small>' : ''}</span><strong>${p.score}</strong></div>`).join('')}</div>`;
+  return `<div class="leaderboard">${state.leaderboard.map(p => `<div class="leader-row ${state.you?.id === p.id ? 'self' : ''} ${['playing', 'results'].includes(state.room.status) && p.rank <= 3 ? `podium podium-${p.rank}` : ''}"><span class="rank">${String(p.rank).padStart(2, '0')}</span><span class="person"><span class="dot ${p.connected ? 'online' : ''}"></span>${escape(p.name)}${state.hostId === p.id ? '<small>HOST</small>' : ''}</span>${['playing', 'results'].includes(state.room.status) && p.streak >= 2 ? `<span class="streak-badge" title="${p.streak} correct in a row">🔥 ${p.streak}</span>` : ''}<strong>${p.score}</strong></div>`).join('')}</div>`;
+}
+function selectedTopics() {
+  const settings = state.settings;
+  const groups = [
+    ['Arithmetic', settings.arithmetic.operations, settings.arithmetic.difficulty, { addition: 'Addition', subtraction: 'Subtraction', multiplication: 'Multiplication', division: 'Division' }],
+    ['Trigonometry', settings.trig.functions, `${settings.trig.difficulty} · ${settings.trig.format?.toUpperCase() ?? 'FRQ'} · ${settings.trig.unit}`, { asin: 'Inverse sin', acos: 'Inverse cos', atan: 'Inverse tan', degreesToRadians: 'Degrees → radians', radiansToDegrees: 'Radians → degrees' }],
+    ['Number systems', settings.bases.types, settings.bases.difficulty, { conversion: 'Base conversion', modulo: 'Modulo' }],
+    ['Integrals', settings.integration.types, settings.integration.difficulty, { substitution: 'u-substitution', parts: 'By parts', trig: 'Trig powers', partialFractions: 'Partial fractions', numeric: 'Error estimates', inverseTrig: 'Inverse trig' }],
+    ['Regex', settings.regex.enabled ? ['Match selection'] : [], settings.regex.difficulty, {}],
+  ].filter(([, topics]) => topics.length);
+  return `<details class="room-topics"><summary><span class="topics-title">ROUND TOPICS</span><span class="topic-chips">${groups.map(([name, topics]) => `<span class="topic-chip ${name === 'Regex' ? 'cs-topic-chip' : ''}">${escape(name)}${topics.length > 1 ? ` · ${topics.length}` : ''}</span>`).join('')}</span><span class="topic-details-prompt">Details ↓</span></summary><div class="room-topic-details">${groups.map(([name, topics, detail, labels]) => `<div><strong>${escape(name)} <small>· ${escape(detail)}</small></strong><span>${escape(topics.map(topic => labels[topic] ?? topic[0].toUpperCase() + topic.slice(1)).join(' · '))}</span></div>`).join('')}</div></details>`;
+}
+function timeProgress() {
+  if (state?.room.status !== 'playing') return '';
+  const remaining = Math.max(0, Math.min(state.room.duration, (state.endsAt - (Date.now() - offset)) / 1000));
+  return `<div class="time-progress" role="progressbar" aria-label="Round time remaining" aria-valuemin="0" aria-valuemax="${state.room.duration}" aria-valuenow="${Math.ceil(remaining)}" aria-valuetext="${Math.ceil(remaining)} seconds remaining"><span style="width:${remaining / state.room.duration * 100}%"></span></div>`;
 }
 function clock() {
   const target = state?.room.status === 'ready' ? state.startsAt : state?.endsAt;
@@ -151,17 +172,17 @@ function resultSummary() {
     ['Average score', (summary?.averageScore ?? 0).toFixed(1)],
     ['Total correct', summary?.totalCorrect ?? 0],
     ['Round average pace', pace(summary?.averageSecondsPerCorrect)],
+    ['Top streak', summary?.roomBestStreak ?? 0],
   ];
-  if (participant) stats.push(['Your average pace', pace(summary?.yourAverageSecondsPerCorrect)]);
-  const longest = entry => entry?.timeTakenSeconds == null ? '—' : `${pace(entry.timeTakenSeconds)} · Q${entry.index + 1}`;
-  const longestCard = (label, entry, byline = '') => `<div><span>${label}</span><strong>${entry?.timeTakenSeconds == null ? '—' : pace(entry.timeTakenSeconds)}</strong><small>${entry?.timeTakenSeconds == null ? 'No questions yet' : `Question ${entry.index + 1}${byline}`}</small></div>`;
-  const yourLongest = participant ? longestCard('Your longest', summary?.yourLongestQuestion) : '';
-  const roomLongest = summary?.roomLongestQuestion;
-  const longestHighlights = `<div class="longest-highlights">${yourLongest}${longestCard('Room longest', roomLongest, roomLongest ? ` · ${escape(roomLongest.name)}` : '')}</div>`;
-  const allLongest = summary?.longestByPlayer?.length > 1 ? `<details class="longest-details"><summary>All players’ longest questions</summary><div>${summary.longestByPlayer.map(item => `<div><span>${escape(item.name)}</span><strong>${longest(item)}</strong></div>`).join('')}</div></details>` : '';
+  if (participant) stats.push(['Your average pace', pace(summary?.yourAverageSecondsPerCorrect)], ['Your best streak', summary?.yourBestStreak ?? 0]);
+  const slowest = summary?.questionStats?.slowest;
+  const mostMissed = summary?.questionStats?.mostMissed;
+  const accuracyTopicSelected = state.settings.regex.enabled || state.settings.trig.format === 'mcq' && state.settings.trig.functions.length > 0;
+  const questionLabel = item => `Question ${item.index + 1} · ${escape(item.topic === 'bases' ? 'Number systems' : item.topic === 'regex' ? 'Regex' : item.topic === 'integration' ? 'Integrals' : item.topic === 'trig' ? 'Trigonometry' : 'Arithmetic')}`;
+  const insights = `<div class="question-insights"><div><span>Slowest on average</span><strong>${slowest ? pace(slowest.averageSeconds) : '—'}</strong><small>${slowest ? `${questionLabel(slowest)} · ${slowest.players} players` : 'Needs at least 2 completed attempts'}</small></div>${accuracyTopicSelected ? `<div><span>Most missed</span><strong>${mostMissed ? `${Math.round(mostMissed.missed / mostMissed.attempts * 100)}%` : '—'}</strong><small>${mostMissed ? `${questionLabel(mostMissed)} · ${mostMissed.missed} of ${mostMissed.attempts} submitted answers` : 'Needs at least 2 submissions and a miss'}</small></div>` : ''}</div>`;
   const tiedNames = winners.length > 2 ? `<p class="result-tie">${escape(winners.map(item => item.name).join(', '))}</p>` : '';
   const reviewNudge = participant && state.review?.length ? '<button class="review-nudge" type="button" data-action="review">Review your questions <span aria-hidden="true">↓</span></button>' : '';
-  return `<div class="result-heading"><div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}</div><div class="result-stats">${stats.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div><div class="result-time-section"><h3>Longest question</h3>${longestHighlights}${allLongest}</div><div class="result-footer">${reviewNudge}<details class="result-method"><summary>How are these stats calculated?</summary><p>Pace = time through the last correct answer ÷ correct answers. Longest times include unanswered questions.</p></details></div>`;
+  return `<div class="result-heading"><div class="eyebrow">${spectator ? 'ROUND RESULTS' : 'TIME’S UP'}</div><h2 class="winner-title">${title}</h2>${tiedNames}</div><div class="result-stats">${stats.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div><div class="result-time-section"><h3>Question insights</h3>${insights}</div><div class="result-footer">${reviewNudge}<details class="result-method"><summary>How are these stats calculated?</summary><p>Pace = time through the last correct answer ÷ correct answers. Question averages use completed attempts; miss rates use submitted answers, excluding skips.</p></details></div>`;
 }
 function reviewCard() {
   const entries = state.review ?? [];
@@ -174,8 +195,9 @@ function reviewCard() {
   if (!slowIndexes.size && times.at(-1) >= 5) slowIndexes.add(entries.find(item => item.timeTakenSeconds === times.at(-1)).index);
   const mathAnswer = value => `<math>${valueMath(value)}</math>`;
   return `<section class="review-card" id="question-review"><div class="review-heading"><div><span class="eyebrow">YOUR ROUND</span><h2>Question review</h2></div><span>${entries.length - toRevisit} correct · ${toRevisit} to revisit</span></div><p class="review-intro">Open a question to see your answer and the correct answer. Long time highlights your slower questions.</p><div class="review-list">${entries.map(item => {
-    const label = item.result === 'correct' ? 'Correct' : item.result === 'incorrect' ? 'Missed' : 'Unanswered';
+    const label = item.result === 'correct' ? 'Correct' : item.result === 'incorrect' ? 'Missed' : item.result === 'skipped' ? 'Skipped' : 'Unanswered';
     const slow = slowIndexes.has(item.index);
+    if (item.topic === 'regex') return `<details class="review-entry ${item.result} ${slow ? 'slow' : ''}" ${item.result === 'correct' && !slow ? '' : 'open'}><summary><span class="review-number">${String(item.index + 1).padStart(2, '0')}</span><span class="review-summary-question">/${escape(item.pattern)}/</span><span class="review-status">${label}</span>${slow ? '<span class="review-long">Long time</span>' : ''}</summary><div class="review-detail regex-review"><code class="regex-pattern">/${escape(item.pattern)}/</code><div><small>Your matches</small>${regexText(item.text, item.selected ?? [])}</div><div><small>Correct matches</small>${regexText(item.text, item.correctAnswer)}</div>${item.explanation ? `<p class="regex-explanation">${escape(item.explanation)}</p>` : ''}${item.timeTakenSeconds === null ? '' : `<small>Time taken: ${item.timeTakenSeconds.toFixed(1)}s</small>`}</div></details>`;
     const selected = item.selected === null ? 'No answer' : item.choices ? mathAnswer(item.selected) : escape(item.selected);
     const correct = item.topic === 'trig' ? mathAnswer(item.correctAnswer) : escape(item.correctAnswer);
     const choices = item.choices ? `<div class="review-choices">${item.choices.map((choice, index) => `<div class="review-choice ${choice === item.selected ? 'chosen' : ''} ${choice === item.correctAnswer ? 'right' : ''}"><span>${index + 1}</span>${mathAnswer(choice)}<small>${choice === item.correctAnswer ? 'Correct' : choice === item.selected ? 'Your choice' : ''}</small></div>`).join('')}</div>` : '';
@@ -313,6 +335,49 @@ function answerControls(question, isReady) {
   if (!isReady && question.choices) return `<div class="choice-grid">${question.choices.map((choice, index) => `<button class="choice-button" type="button" data-choice="${index}" aria-label="Choice ${index + 1}: ${escape(choice)}"><span>${index + 1}</span><math>${valueMath(choice)}</math></button>`).join('')}</div>`;
   return `<form id="answer-form"><input id="answer" data-index="${isReady ? 'ready' : question.index}" name="answer" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-label="Answer" placeholder="${isReady ? 'Get ready…' : 'Type your answer'}" ${isReady ? 'disabled' : 'autofocus'}><button class="button primary" type="submit" ${isReady ? 'disabled' : ''}>Enter ↵</button></form>`;
 }
+function currentRegexDraft() {
+  const key = `${roomCode}:${state.roundId}:${state.question.index}`;
+  if (regexDraft?.key !== key) regexDraft = { key, spans: [], anchor: null };
+  return regexDraft;
+}
+function regexText(text, spans, interactive = false) {
+  const owner = index => spans.findIndex(([start, end]) => start <= index && index < end);
+  return `<div class="regex-text ${interactive ? 'interactive' : 'readonly'}" ${interactive ? 'data-regex-text' : ''} aria-label="${escape(text)}">${Array.from(text, (char, index) => {
+    const match = owner(index);
+    const start = match >= 0 && spans[match][0] === index;
+    const end = match >= 0 && spans[match][1] === index + 1;
+    return `<span class="regex-char ${match >= 0 ? 'selected' : ''} ${start ? 'edge-start' : ''} ${end ? 'edge-end' : ''}" ${interactive ? `data-regex-char="${index}" title="Character ${index + 1}"` : ''}>${escape(char)}${interactive && start ? `<span class="regex-grip start" data-regex-grip="start" data-range="${match}" aria-label="Drag match start"></span>` : ''}${interactive && end ? `<span class="regex-grip end" data-regex-grip="end" data-range="${match}" aria-label="Drag match end"></span>` : ''}</span>`;
+  }).join('')}</div>`;
+}
+function regexControls(question) {
+  const draft = currentRegexDraft();
+  const chips = draft.spans.length ? draft.spans.map(([start, end], index) => `<button class="regex-chip" type="button" data-action="regex-remove" data-index="${index}" aria-label="Remove match ${index + 1}: ${escape(question.text.slice(start, end))}">${escape(question.text.slice(start, end))}<span aria-hidden="true">×</span></button>`).join('') : '<span class="regex-empty">No matches selected</span>';
+  return `<div class="regex-puzzle"><div class="regex-pattern-label">PYTHON REGEX · SELECT ALL WHOLE MATCHES</div><code class="regex-pattern">/${escape(question.pattern)}/</code>${regexText(question.text, draft.spans, true)}<p class="regex-instruction">Drag across a match, or tap its first and last characters. Drag the blue end bars to adjust.</p><div class="regex-selected"><span>YOUR MATCHES</span><div>${chips}</div></div><div class="regex-submit-row"><button type="button" class="button primary" data-action="regex-submit">Submit matches →</button><span>One submission per question</span></div><details class="regex-manual"><summary>Keyboard selection</summary><form id="regex-manual-form"><label>First character<input type="number" name="start" min="1" max="${question.text.length}" required></label><label>Last character<input type="number" name="end" min="1" max="${question.text.length}" required></label><button class="button secondary">Add match</button></form><small>Character positions begin at 1. Selected spans appear above.</small></details></div>`;
+}
+function regexSpansWith(next, replaceIndex = -1) {
+  const spans = currentRegexDraft().spans.map(span => [...span]);
+  if (replaceIndex >= 0) spans.splice(replaceIndex, 1);
+  spans.push(next);
+  spans.sort((a, b) => a[0] - b[0]);
+  return spans.every(([start, end], index) => start < end && (!index || start >= spans[index - 1][1])) ? spans : null;
+}
+function addRegexSpan(start, end, replaceIndex = -1) {
+  const spans = regexSpansWith([start, end], replaceIndex);
+  if (!spans) { flash('Matches cannot overlap. Adjust or remove an existing match.'); return; }
+  if (spans.length > 12) { flash('Too many selected matches. Remove one before adding another.'); return; }
+  currentRegexDraft().spans = spans;
+  currentRegexDraft().anchor = null;
+  render();
+}
+function paintRegexPreview(start, end, excludeRange = -1) {
+  const text = document.querySelector('[data-regex-text]');
+  if (!text) return;
+  for (const char of text.querySelectorAll('[data-regex-char]')) {
+    const index = Number(char.dataset.regexChar);
+    char.classList.toggle('selected', currentRegexDraft().spans.some(([left, right], owner) => owner !== excludeRange && left <= index && index < right));
+    char.classList.toggle('preview', start <= index && index < end);
+  }
+}
 function choiceFeedbackMarkup() {
   if (!choiceFeedback || choiceFeedback.until <= Date.now() || state?.room.status !== 'playing') return '';
   return `<div class="choice-feedback ${choiceFeedback.correct ? 'correct' : 'incorrect'}" role="status">${choiceFeedback.correct ? '✓ Correct +1' : '× Incorrect'}</div>`;
@@ -328,6 +393,20 @@ function showChoiceFeedback(correct) {
     document.querySelector('.play-card .choice-feedback')?.remove();
   }, 900);
 }
+function celebrateResults() {
+  if (state?.room.status !== 'results' || state.roundId === celebratedRoundId) return;
+  celebratedRoundId = state.roundId;
+  const winners = state.summary?.winners ?? [];
+  if (!winners.length || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (state.you && !state.you.hostOnly && !winners.some(winner => winner.id === state.you.id)) return;
+  document.querySelector('.confetti')?.remove();
+  const burst = document.createElement('div');
+  burst.className = 'confetti';
+  burst.setAttribute('aria-hidden', 'true');
+  burst.innerHTML = Array.from({ length: 28 }, (_, i) => `<i style="--x:${Math.round((i * 37 % 29 - 14) * 2.6)}vw;--delay:${(i % 7) * 40}ms;--turn:${(i % 2 ? 1 : -1) * (180 + i * 17)}deg;--hue:${[43, 154, 205, 272][i % 4]}"></i>`).join('');
+  document.body.append(burst);
+  setTimeout(() => burst.remove(), 2400);
+}
 function difficultyControl(subject, selected) {
   const levels = subject === 'arithmetic' ? ['easy', 'medium', 'hard', 'custom'] : ['easy', 'medium', 'hard'];
   return `<div class="difficulty-setting"><div class="difficulty-control" role="group" aria-label="${subject} difficulty">${levels.map(level => `<label title="${escape(difficultyDescriptions[subject][level])}"><input type="radio" name="${subject}-difficulty" value="${level}" ${selected === level ? 'checked' : ''}><span>${level}</span></label>`).join('')}</div><p class="difficulty-summary" data-difficulty-summary="${subject}">${difficultyDescriptions[subject][selected]}</p></div>`;
@@ -336,6 +415,7 @@ const difficultyDescriptions = {
   arithmetic: { easy: '2–20 for +/−; factors 2–12.', medium: '2–100 for +/−; factors up to 12 × 100.', hard: '2–300 for +/−; factors up to 20 × 200.', custom: 'Choose your own operand and factor ranges below.' },
   trig: { easy: 'First-quadrant unit-circle angles.', medium: 'Standard angles around the full circle.', hard: 'Full circle, negative angles, and angles beyond 2π.' },
   bases: { easy: 'Bases 2, 8, 10; values to 31 and small remainders.', medium: 'Adds base 16; values to 127 and larger remainders.', hard: 'Adds bases 3, 5, and 12; values to 255 and tougher modulo.' },
+  regex: { easy: 'Word endings, two-digit numbers, and capitalized words.', medium: 'Exact word lengths, alternation, prefixes, and code formats.', hard: 'Lookahead, lookbehind, backreferences, and negated classes.' },
   integration: { easy: 'Polynomial bounds to 3; basic u-sub; odd trig families I and III; quadratic error bounds.', medium: 'Bounds to 4; scaled trig u-sub (including sin(3x)); trig families I–IV.', hard: 'Bounds to 5; phase-shifted trig and deeper polynomial/exp u-sub; all six trig families.' },
 };
 function updateDifficultySummaries(form) {
@@ -363,7 +443,8 @@ function customRangeControls(ranges) {
 }
 function settingsPanel(room) {
   const settings = state.settings;
-  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose the questions for the next round. Players can mix arithmetic, trig, and integration.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${durations.map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><p class="settings-note settings-save-note">Room visibility and question choices take effect when you save. Then you can start the round from the lobby.</p><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div>${topicList('arithmetic', arithmeticOptions, settings.arithmetic.operations)}${customRangeControls(settings.arithmetic.customRanges ?? { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] })}</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP PRECALCULUS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div>${topicList('trig', trigOptions, settings.trig.functions)}<div class="trig-controls"><label>Answer format<select name="trig-format"><option value="frq" ${(settings.trig.format ?? 'frq') === 'frq' ? 'selected' : ''}>Type answer (FRQ)</option><option value="mcq" ${settings.trig.format === 'mcq' ? 'selected' : ''}>Four choices (MCQ)</option></select></label><label>Angle unit<select name="trig-unit"><option value="radians" ${(settings.trig.unit ?? 'radians') === 'radians' ? 'selected' : ''}>Radians</option><option value="degrees" ${settings.trig.unit === 'degrees' ? 'selected' : ''}>Degrees</option></select></label></div><p class="settings-note">Common unit-circle angles; asin, acos, and atan use principal values. In MCQ, a wrong choice skips the question.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">NUMBER SYSTEMS</span><h3>Different bases & modulo</h3></div>${difficultyControl('bases', settings.bases?.difficulty ?? 'easy')}</div>${topicList('bases', baseOptions, settings.bases?.types ?? [])}<p class="settings-note">Convert between bases, calculate in the shown base, or find a decimal remainder. Type only the answer digits; A–F work for hexadecimal.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP CALCULUS</span><h3>Definite integrals</h3></div>${difficultyControl('integration', settings.integration?.difficulty ?? 'easy')}</div>${topicList('integration', integrationOptions, settings.integration?.types ?? [])}<p class="settings-note">Definite integrals with short integer answers. Trig covers six power families by difficulty; numerical asks for trapezoid or midpoint error bounds. Parts, partial fractions, and inverse trig use compact fixed families.</p></div><div class="settings-actions"><button class="button primary" type="submit">Save settings →</button></div></form></section>`;
+  const skipSetting = `<label>Personal skips per round<select name="skipLimit">${Array.from({ length: 11 }, (_, value) => `<option value="${value}" ${settings.skipLimit === value ? 'selected' : ''}>${value === 0 ? 'Off' : value}</option>`).join('')}</select></label>`;
+  return `<section class="settings-card"><div class="eyebrow">HOST CONTROLS</div><h2>Room settings</h2><p class="settings-intro">Choose math and experimental CS questions for the next round.</p><form id="settings-form"><div class="settings-row"><label>Room name<input name="roomName" maxlength="40" value="${escape(room.name)}" required></label><label>Round length<select name="duration">${durations.map(value => `<option value="${value}" ${room.duration === value ? 'selected' : ''}>${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity">${[2, 5, 10, 20, 30].filter(value => value >= room.players).map(value => `<option value="${value}" ${room.capacity === value ? 'selected' : ''}>${value} players</option>`).join('')}</select></label></div><div class="round-options">${skipSetting}<p class="settings-note">Each player gets this many skips at the start of a round. Skipping gives no point and has no penalty.</p></div><label class="checkline"><input type="checkbox" name="public" ${state.room.public ? 'checked' : ''}> Show in public rooms</label><p class="settings-note settings-save-note">Room visibility and question choices take effect when you save. Then you can start the round from the lobby.</p><div class="subject-divider">MATH TOPICS</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">ORIGINAL ZETAMAC</span><h3>Arithmetic</h3></div>${difficultyControl('arithmetic', settings.arithmetic.difficulty)}</div>${topicList('arithmetic', arithmeticOptions, settings.arithmetic.operations)}${customRangeControls(settings.arithmetic.customRanges ?? { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] })}</div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP PRECALCULUS</span><h3>Trigonometry</h3></div>${difficultyControl('trig', settings.trig.difficulty)}</div>${topicList('trig', trigOptions, settings.trig.functions)}<div class="trig-controls"><label>Answer format<select name="trig-format"><option value="frq" ${(settings.trig.format ?? 'frq') === 'frq' ? 'selected' : ''}>Type answer (FRQ)</option><option value="mcq" ${settings.trig.format === 'mcq' ? 'selected' : ''}>Four choices (MCQ)</option></select></label><label>Angle unit<select name="trig-unit"><option value="radians" ${(settings.trig.unit ?? 'radians') === 'radians' ? 'selected' : ''}>Radians</option><option value="degrees" ${settings.trig.unit === 'degrees' ? 'selected' : ''}>Degrees</option></select></label></div><p class="settings-note">Common unit-circle angles; asin, acos, and atan use principal values. In MCQ, a wrong choice skips the question.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">NUMBER SYSTEMS</span><h3>Different bases & modulo</h3></div>${difficultyControl('bases', settings.bases?.difficulty ?? 'easy')}</div>${topicList('bases', baseOptions, settings.bases?.types ?? [])}<p class="settings-note">Convert between bases, calculate in the shown base, or find a decimal remainder. Type only the answer digits; A–F work for hexadecimal.</p></div><div class="subject-box"><div class="subject-heading"><div><span class="panel-label">AP CALCULUS</span><h3>Definite integrals</h3></div>${difficultyControl('integration', settings.integration?.difficulty ?? 'easy')}</div>${topicList('integration', integrationOptions, settings.integration?.types ?? [])}<p class="settings-note">Definite integrals with short integer answers. Trig covers six power families by difficulty; numerical asks for trapezoid or midpoint error bounds. Parts, partial fractions, and inverse trig use compact fixed families.</p></div><div class="subject-divider cs-divider">COMPUTER SCIENCE <span>EXPERIMENTAL</span></div><div class="subject-box cs-subject"><div class="subject-heading"><div><span class="panel-label">PYTHON REGULAR EXPRESSIONS</span><h3>Regex match selection</h3></div>${difficultyControl('regex', settings.regex?.difficulty ?? 'easy')}</div><label class="topic-option cs-option"><input type="checkbox" name="regex-enabled" ${settings.regex?.enabled ? 'checked' : ''}><span>Include regex questions</span></label><p class="settings-note">Select every non-overlapping whole match in a short passage. Patterns use an ASCII-only Python-compatible subset. Submit once per question.</p></div><div class="settings-actions"><button class="button primary" type="submit">Save settings →</button></div></form></section>`;
 }
 function render() {
   if (!roomCode || !state) return home();
@@ -371,6 +452,7 @@ function render() {
   const draftSettings = previousSettings ? new FormData(previousSettings) : null;
   if (previousSettings) for (const input of previousSettings.querySelectorAll('[data-custom-ranges] input')) draftSettings.set(input.name, input.value);
   const familyGuideOpen = document.querySelector('.topic-explainer')?.open ?? false;
+  const topicsOpen = document.querySelector('.room-topics')?.open ?? false;
   const oldInput = document.querySelector('#answer');
   const oldValue = oldInput?.value ?? '';
   const oldIndex = oldInput?.dataset.index;
@@ -381,6 +463,7 @@ function render() {
   const isPlaying = room.status === 'playing';
   const isResults = room.status === 'results';
   const isParticipant = Boolean(state.you && !state.you.hostOnly);
+  const skipControl = isPlaying && isParticipant && state.settings.skipLimit > 0 ? `<div class="skip-control"><button type="button" class="skip-button" data-action="skip" ${state.you.skipsRemaining > 0 ? '' : 'disabled'}>Skip question →</button><span>${state.you.skipsRemaining} of ${state.settings.skipLimit} skips left</span></div>` : '';
   const watchingRound = (isReady || isPlaying) && !isParticipant;
   const awaitingResults = isPlaying && Date.now() - offset >= state.endsAt;
   const showJoin = !state.you && !spectator && room.status === 'lobby' && room.players < room.capacity;
@@ -400,7 +483,9 @@ function render() {
   } else if (awaitingResults) {
     main = `<section class="play-card results-card sync-card"><div class="eyebrow">TIME’S UP</div><h2>Finalizing results…</h2><p>Scores are syncing with the server.</p></section>`;
   } else if ((isReady || isPlaying) && isParticipant) {
-    main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : !isReady && state.question.topic === 'bases' ? 'question-bases' : ''}">${isReady ? readyQuestion() : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : state.question.topic === 'bases' ? state.question.math?.kind === 'modulo' ? 'Find the decimal remainder.' : 'Type answer digits only (A–F for hex). The base is shown under the question mark.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
+    if (!isReady && state.question.topic === 'regex') {
+      main = `<section class="play-card regex-play-card"><div class="play-top"><span>YOUR QUESTION <b>${String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span><span class="play-streak ${state.you.streak >= 2 ? 'hot' : ''}">STREAK <b>${state.you.streak}</b></span></div>${regexControls(state.question)}${skipControl}</section>`;
+    } else main = `<section class="play-card"><div class="play-top"><span>YOUR QUESTION <b>${isReady ? '01' : String(state.question.index + 1).padStart(2, '0')}</b></span><span>YOUR SCORE <b>${state.you.score}</b></span><span class="play-streak ${state.you.streak >= 2 ? 'hot' : ''}">STREAK <b>${state.you.streak}</b></span></div><div class="question ${!isReady && state.question.topic === 'integration' ? `question-integral question-${state.question.math?.kind ?? 'polynomial'}` : !isReady && state.question.topic === 'bases' ? 'question-bases' : ''}">${isReady ? readyQuestion() : formatQuestion(state.question)}</div>${answerControls(state.question, isReady)}${skipControl}<p class="hint">${isReady ? `Round begins in <strong data-clock>${clock()}</strong>. The first question appears at the start.` : state.question.choices ? 'Press 1–4 or click an answer. One choice per question.' : state.question.topic === 'trig' ? 'Auto-checks as you type. Use 1/2, sqrt(2)/2, pi/6, or degrees as a number.' : state.question.topic === 'bases' ? state.question.math?.kind === 'modulo' ? 'Find the decimal remainder.' : 'Type answer digits only (A–F for hex). The base is shown under the question mark.' : 'Auto-checks as you type. Enter also works.'}</p>${choiceFeedbackMarkup()}</section>`;
   } else if (isReady || isPlaying) {
     main = graphCard(true);
   } else if (isResults) {
@@ -409,7 +494,7 @@ function render() {
     main = `<section class="play-card lobby-card"><div class="eyebrow">GET READY</div><h2>${spectator ? 'Watching the room.' : state.you?.hostOnly ? 'Ready to host.' : 'Your room is ready.'}</h2><p>${spectator ? 'The leaderboard and live progress will appear when the round starts.' : state.you?.hostOnly ? 'Share the code and project this screen. You will manage the round without answering questions.' : 'Share the code with friends. Everyone starts together.'}</p><div class="share-code">${escape(room.code)}</div><div class="lobby-actions"><button class="button secondary" data-action="copy">Copy invite link</button>${hostLobbyActions}</div>${isHost && !room.players ? '<p class="hint">At least one player must join before you can start.</p>' : !isHost && !spectator ? '<p class="hint">Waiting for the host to start the round.</p>' : ''}</section>`;
   }
   const roomActions = spectator || !state.you ? '<button class="room-action" data-action="leave-view">← Leave view</button>' : `<div class="room-actions"><button class="room-action" data-action="leave">← Leave room</button>${isHost ? '<button class="room-action danger-text" data-action="close">End room</button>' : ''}</div>`;
-  app.innerHTML = `${header()}<main class="room-wrap"><div class="room-heading"><div>${banner}<h1>${escape(room.name)}</h1><p>${room.players} / ${room.capacity} players · ${durationLabel(room.duration)} rounds · ${room.public ? 'Public room' : 'Private room'}</p></div><div class="timer-box"><small>${isReady ? 'STARTING IN' : isPlaying ? 'TIME LEFT' : isResults ? 'ROUND OVER' : 'READY WHEN YOU ARE'}</small><strong data-clock>${isReady || isPlaying ? clock() : isResults ? '00:00' : formatClock(room.duration)}</strong></div></div><div class="room-toolbar">${roomActions}</div><div class="game-grid ${watchingRound ? 'spectator-layout' : ''}">${main}<aside class="side-card"><div class="side-heading"><span>${isResults ? 'FINAL STANDINGS' : 'LIVE LEADERBOARD'}</span><b>${room.players} PLAYERS</b></div>${leaderboard()}${spectator || state.you?.hostOnly ? '' : `<a class="spectator-link" href="#spectate/${room.code}">Open spectator view ↗</a>`}</aside></div>${(isReady || isPlaying || isResults) && !watchingRound ? graphCard() : ''}${isResults && isParticipant ? reviewCard() : ''}<div class="room-bottom"><span>Room code ${room.code}</span></div></main>${toast()}`;
+  app.innerHTML = `${header()}<main class="room-wrap"><div class="room-heading"><div>${banner}<h1>${escape(room.name)}</h1><p>${room.players} / ${room.capacity} players · ${durationLabel(room.duration)} rounds · ${room.public ? 'Public room' : 'Private room'}</p></div><div class="timer-box"><small>${isReady ? 'STARTING IN' : isPlaying ? 'TIME LEFT' : isResults ? 'ROUND OVER' : 'READY WHEN YOU ARE'}</small><strong data-clock>${isReady || isPlaying ? clock() : isResults ? '00:00' : formatClock(room.duration)}</strong></div></div>${timeProgress()}${selectedTopics()}<div class="room-toolbar">${roomActions}</div><div class="game-grid ${watchingRound ? 'spectator-layout' : ''}">${main}<aside class="side-card"><div class="side-heading"><span>${isResults ? 'FINAL STANDINGS' : 'LIVE LEADERBOARD'}</span><b>${room.players} PLAYERS</b></div>${leaderboard()}${spectator || state.you?.hostOnly ? '' : `<a class="spectator-link" href="#spectate/${room.code}">Open spectator view ↗</a>`}</aside></div>${(isReady || isPlaying || isResults) && !watchingRound ? graphCard() : ''}${isResults && isParticipant ? reviewCard() : ''}<div class="room-bottom"><span>Room code ${room.code}</span></div></main>${toast()}`;
   if (draftSettings) {
     const form = document.querySelector('#settings-form');
     if (form) for (const control of form.elements) {
@@ -421,11 +506,14 @@ function render() {
   }
   const settingsForm = document.querySelector('#settings-form');
   if (settingsForm) { syncSelectAll(settingsForm); updateDifficultySummaries(settingsForm); const guide = settingsForm.querySelector('.topic-explainer'); if (guide) guide.open = familyGuideOpen; }
+  const topicDetails = document.querySelector('.room-topics');
+  if (topicDetails) topicDetails.open = topicsOpen;
   const input = document.querySelector('#answer');
   if (input) {
     if (oldIndex === input.dataset.index) input.value = oldValue;
     if (!input.disabled && (focused || !oldInput || oldInput.disabled || oldIndex !== input.dataset.index)) input.focus();
   }
+  if (state.question?.topic === 'regex' && regexDraft?.key === `${roomCode}:${state.roundId}:${state.question.index}` && regexDraft.anchor !== null) paintRegexPreview(regexDraft.anchor, regexDraft.anchor + 1);
 }
 function connect() {
   if (stream) stream.close();
@@ -441,10 +529,12 @@ function connect() {
       location.hash = '';
       return;
     }
+    const keepRegexDrag = regexPointer && incoming.room.status === 'playing' && incoming.question?.topic === 'regex' && regexPointer.key === `${roomCode}:${incoming.roundId}:${incoming.question.index}`;
     state = incoming;
     offset = Date.now() - state.serverTime;
     if (state.room.status === 'closed') { connection.close(); localStorage.removeItem(sessionKey(roomCode)); }
-    render();
+    if (!keepRegexDrag) render();
+    celebrateResults();
   };
   connection.onerror = () => { if (stream === connection && state) flash('Connection interrupted. Reconnecting…'); };
 }
@@ -464,6 +554,7 @@ async function refreshPhase() {
     state = fresh;
     offset = Date.now() - state.serverTime;
     render();
+    celebrateResults();
   } catch { /* The live connection or a later refresh can deliver the result. */ }
   finally { phaseRefreshInFlight = false; }
 }
@@ -480,7 +571,7 @@ async function navigate() {
     const data = await response.json();
     if (navigation !== navigationId) return;
     if (!response.ok) throw new Error(data.error);
-    state = data; offset = Date.now() - state.serverTime; if (state.room.status === 'closed') localStorage.removeItem(sessionKey(roomCode)); settingsOpen = Boolean(state.you?.id === state.hostId && state.room.status === 'lobby'); render(); if (state.room.status !== 'closed') connect();
+    state = data; offset = Date.now() - state.serverTime; if (state.room.status === 'closed') localStorage.removeItem(sessionKey(roomCode)); settingsOpen = Boolean(state.you?.id === state.hostId && state.room.status === 'lobby'); render(); celebrateResults(); if (state.room.status !== 'closed') connect();
   } catch (error) { if (navigation === navigationId) app.innerHTML = `${header()}<main class="loading"><h2>${escape(error.message)}</h2><a href="#">← Back to home</a></main>`; }
 }
 document.addEventListener('submit', async event => {
@@ -501,10 +592,12 @@ document.addEventListener('submit', async event => {
     } else if (form.id === 'settings-form') {
       const fields = new FormData(form);
       const settings = {
+        skipLimit: Number(fields.get('skipLimit')),
         arithmetic: { operations: fields.getAll('arithmetic'), difficulty: fields.get('arithmetic-difficulty'), customRanges: fields.get('arithmetic-difficulty') === 'custom' ? Object.fromEntries(['addition', 'subtraction', 'multiplicationFirst', 'multiplicationSecond', 'divisionFirst', 'divisionSecond'].map(key => [key, [Number(fields.get(`range-${key}-min`)), Number(fields.get(`range-${key}-max`))]])) : state.settings.arithmetic.customRanges },
         trig: { functions: fields.getAll('trig'), difficulty: fields.get('trig-difficulty'), format: fields.get('trig-format'), unit: fields.get('trig-unit') },
         bases: { types: fields.getAll('bases'), difficulty: fields.get('bases-difficulty') },
         integration: { types: fields.getAll('integration'), difficulty: fields.get('integration-difficulty') },
+        regex: { enabled: fields.has('regex-enabled'), difficulty: fields.get('regex-difficulty') },
       };
       if (settings.arithmetic.difficulty === 'custom' && Object.values(settings.arithmetic.customRanges).some(([min, max]) => min > max)) throw new Error('Each custom minimum must be at or below its maximum.');
       await request(`/api/rooms/${roomCode}/settings`, { token: token(), name: fields.get('roomName'), duration: Number(fields.get('duration')), capacity: Number(fields.get('capacity')), public: fields.has('public'), settings });
@@ -512,6 +605,11 @@ document.addEventListener('submit', async event => {
       flash('Settings saved. Start the round when everyone is ready.');
     } else if (form.id === 'answer-form') {
       await checkAnswer();
+    } else if (form.id === 'regex-manual-form') {
+      const fields = new FormData(form);
+      const start = Number(fields.get('start')), end = Number(fields.get('end'));
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > state.question.text.length || start > end) throw new Error('Enter a valid first and last character.');
+      addRegexSpan(start - 1, end);
     }
   } catch (error) { flash(error.message); }
 });
@@ -546,6 +644,80 @@ async function chooseAnswer(choice) {
     if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
   } finally { choicePending = false; }
 }
+async function skipQuestion() {
+  if (skipPending || state?.room.status !== 'playing' || !state.question || !state.you?.skipsRemaining) return;
+  const index = state.question.index, roundId = state.roundId;
+  skipPending = true;
+  const button = document.querySelector('[data-action="skip"]');
+  if (button) button.disabled = true;
+  try {
+    await request(`/api/rooms/${roomCode}/skip`, { token: token(), index, roundId });
+  } catch (error) {
+    if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
+  } finally {
+    skipPending = false;
+    const current = document.querySelector('[data-action="skip"]');
+    if (current && state?.question?.index === index && state.you?.skipsRemaining) current.disabled = false;
+  }
+}
+async function submitRegex() {
+  if (regexPending || state?.room.status !== 'playing' || state.question?.topic !== 'regex') return;
+  if (currentRegexDraft().anchor !== null) { flash('Tap the last character to finish that match.'); return; }
+  const index = state.question.index, roundId = state.roundId;
+  regexPending = true;
+  const button = document.querySelector('[data-action="regex-submit"]');
+  if (button) button.disabled = true;
+  try {
+    const result = await request(`/api/rooms/${roomCode}/answer`, { token: token(), index, roundId, spans: currentRegexDraft().spans });
+    if (state?.roundId === roundId && state.room.status === 'playing') showChoiceFeedback(result.correct);
+  } catch (error) {
+    if (error.message !== 'Question changed.' && error.message !== 'This round is over.') flash(error.message);
+  } finally { regexPending = false; }
+}
+function regexPointerIndex(event) {
+  return Number(document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-regex-char]')?.dataset.regexChar);
+}
+document.addEventListener('pointerdown', event => {
+  const char = event.target.closest('[data-regex-char]');
+  if (!char || state?.room.status !== 'playing' || state.question?.topic !== 'regex') return;
+  const grip = event.target.closest('[data-regex-grip]');
+  regexPointer = { id: event.pointerId, key: currentRegexDraft().key, start: Number(char.dataset.regexChar), index: Number(char.dataset.regexChar), mode: grip?.dataset.regexGrip ?? 'new', range: grip ? Number(grip.dataset.range) : -1, moved: false };
+  char.closest('[data-regex-text]')?.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+document.addEventListener('pointermove', event => {
+  if (!regexPointer || regexPointer.id !== event.pointerId) return;
+  if (state?.question?.topic !== 'regex' || currentRegexDraft().key !== regexPointer.key) { regexPointer = null; return; }
+  const index = regexPointerIndex(event);
+  if (!Number.isInteger(index) || index < 0 || index >= state.question.text.length) return;
+  regexPointer.moved ||= index !== regexPointer.start;
+  regexPointer.index = index;
+  const original = currentRegexDraft().spans[regexPointer.range];
+  if (regexPointer.mode === 'start' && original) paintRegexPreview(Math.min(index, original[1] - 1), original[1], regexPointer.range);
+  else if (regexPointer.mode === 'end' && original) paintRegexPreview(original[0], Math.max(index + 1, original[0] + 1), regexPointer.range);
+  else {
+    const anchor = currentRegexDraft().anchor ?? regexPointer.start;
+    paintRegexPreview(Math.min(anchor, index), Math.max(anchor, index) + 1);
+  }
+});
+document.addEventListener('pointerup', event => {
+  if (!regexPointer || regexPointer.id !== event.pointerId) return;
+  if (state?.question?.topic !== 'regex' || currentRegexDraft().key !== regexPointer.key) { regexPointer = null; return; }
+  const drag = regexPointer;
+  regexPointer = null;
+  const index = regexPointerIndex(event);
+  const endIndex = Number.isInteger(index) && index >= 0 && index < state.question.text.length ? index : drag.index;
+  const draft = currentRegexDraft();
+  const original = draft.spans[drag.range];
+  if (drag.mode === 'start' && original) addRegexSpan(Math.min(endIndex, original[1] - 1), original[1], drag.range);
+  else if (drag.mode === 'end' && original) addRegexSpan(original[0], Math.max(endIndex + 1, original[0] + 1), drag.range);
+  else if (!drag.moved && draft.anchor === null) { draft.anchor = drag.start; render(); paintRegexPreview(drag.start, drag.start + 1); }
+  else {
+    const anchor = draft.anchor ?? drag.start;
+    addRegexSpan(Math.min(anchor, endIndex), Math.max(anchor, endIndex) + 1);
+  }
+});
+document.addEventListener('pointercancel', event => { if (regexPointer?.id === event.pointerId) { regexPointer = null; render(); } });
 document.addEventListener('input', event => { if (event.target.id === 'answer') checkAnswer(); });
 document.addEventListener('keydown', event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || !/^[1-4]$/.test(event.key) || event.target.closest('input, select, textarea')) return;
@@ -568,6 +740,9 @@ document.addEventListener('click', async event => {
   const action = button.dataset.action;
   if (action === 'dismiss') { notice = ''; render(); }
   if (action === 'review') document.querySelector('#question-review')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  if (action === 'regex-submit') { submitRegex(); return; }
+  if (action === 'regex-remove') { currentRegexDraft().spans.splice(Number(button.dataset.index), 1); currentRegexDraft().anchor = null; render(); return; }
+  if (action === 'skip') { skipQuestion(); return; }
   if (action === 'dismiss-rejoin') { rejoinDismissed = true; document.querySelector('#rejoin-root')?.replaceChildren(); }
   if (action === 'copy') { try { await navigator.clipboard.writeText(link(roomCode)); flash('Invite link copied.'); } catch { flash(link(roomCode)); } }
   if (action === 'settings') { settingsOpen = true; render(); }
@@ -587,6 +762,14 @@ let lastGraphSecond = -1;
 setInterval(() => {
   if (state?.room.status !== 'playing' && state?.room.status !== 'ready') return;
   document.querySelectorAll('[data-clock]').forEach(node => { node.textContent = clock(); });
+  const progress = document.querySelector('.time-progress');
+  if (progress && state.room.status === 'playing') {
+    const remaining = Math.max(0, Math.min(state.room.duration, (state.endsAt - (Date.now() - offset)) / 1000));
+    progress.setAttribute('aria-valuenow', String(Math.ceil(remaining)));
+    progress.setAttribute('aria-valuetext', `${Math.ceil(remaining)} seconds remaining`);
+    const fill = progress.firstElementChild;
+    if (fill) fill.style.width = `${remaining / state.room.duration * 100}%`;
+  }
   const phaseEnd = state.room.status === 'ready' ? state.startsAt : state.endsAt;
   if (Date.now() - offset >= phaseEnd) {
     if (state.room.status === 'playing' && !document.querySelector('.sync-card')) render();

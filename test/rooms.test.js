@@ -59,11 +59,11 @@ test('two players share questions and advance independently', async () => {
   assert.equal(ready.room.status, 'ready');
   assert.equal(ready.question, null);
   assert.equal(ready.review, null);
-  assert.equal(ready.summary.longestByPlayer, null);
+  assert.equal(ready.summary.questionStats, null);
   assert.equal(ready.endsAt - ready.startsAt, 30000);
   assert.deepEqual(ready.progress[0].points, [[0, 0]]);
   await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, answer: '1' }, 409);
-  await post(`${path}/skip`, { token: host.token, roundId: ready.roundId, index: 0 }, 404);
+  await post(`${path}/skip`, { token: host.token, roundId: ready.roundId, index: 0 }, 409);
   assert.equal((await get('/api/rooms')).find(r => r.code === host.code).status, 'ready');
   await new Promise(resolve => setTimeout(resolve, 5100));
   const a = await get(`${path}?token=${host.token}`);
@@ -79,7 +79,9 @@ test('two players share questions and advance independently', async () => {
   assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, answer: String(solve(a.question.text)) }), { correct: true });
   const advanced = await get(`${path}?token=${host.token}`);
   assert.equal(advanced.you.score, 1);
+  assert.equal(advanced.you.streak, 1);
   assert.equal(advanced.question.index, 1);
+  assert.notEqual(advanced.question.text, a.question.text);
   assert.equal((await get(`${path}?token=${guest.token}`)).question.index, 0);
   assert.equal(advanced.leaderboard[0].name, 'Alex');
   assert.equal(advanced.progress[0].points.length, 2);
@@ -92,8 +94,16 @@ test('two players share questions and advance independently', async () => {
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 1, answer: String(solve(advanced.question.text)) }), { correct: true });
   const afterSecond = await get(`${path}?token=${host.token}`);
-  await post(`${path}/skip`, { token: guest.token, roundId: a.roundId, index: 0 }, 404);
-  assert.equal((await get(`${path}?token=${guest.token}`)).question.index, 0);
+  assert.notEqual(afterSecond.question.text, advanced.question.text);
+  assert.equal(afterSecond.you.streak, 2);
+  assert.equal(afterSecond.you.bestStreak, 2);
+  assert.deepEqual(await post(`${path}/skip`, { token: guest.token, roundId: a.roundId, index: 0 }), { skipped: true, skipsRemaining: 1 });
+  assert.equal((await get(`${path}?token=${guest.token}`)).question.index, 1);
+  await post(`${path}/skip`, { token: guest.token, roundId: a.roundId, index: 0 }, 409);
+  assert.deepEqual(await post(`${path}/skip`, { token: guest.token, roundId: a.roundId, index: 1 }), { skipped: true, skipsRemaining: 0 });
+  await post(`${path}/skip`, { token: guest.token, roundId: a.roundId, index: 2 }, 409);
+  assert.equal((await get(`${path}?token=${guest.token}`)).you.skipsRemaining, 0);
+  assert.equal((await get(`${path}?token=${host.token}`)).you.skipsRemaining, 2);
   sweepRooms(Date.now() + 31_000);
   const finished = await get(`${path}?token=${host.token}`);
   assert.equal(finished.room.status, 'results');
@@ -111,17 +121,21 @@ test('two players share questions and advance independently', async () => {
   assert.ok(Math.abs(finished.review[1].timeTakenSeconds - (afterSecond.progress[0].points[2][0] - afterSecond.progress[0].points[1][0])) < 1e-9);
   assert.ok(finished.review[2].timeTakenSeconds > 0);
   const guestFinished = await get(`${path}?token=${guest.token}`);
-  assert.equal(guestFinished.review[0].result, 'unanswered');
+  assert.equal(guestFinished.review[0].result, 'skipped');
   assert.equal(guestFinished.review[0].selected, null);
-  assert.ok(guestFinished.review[0].timeTakenSeconds > 0);
-  assert.equal(guestFinished.summary.yourLongestQuestion.index, 0);
-  assert.equal(finished.summary.yourLongestQuestion.index, 2);
-  assert.equal(finished.summary.longestByPlayer.length, 2);
-  assert.equal(finished.summary.roomLongestQuestion.timeTakenSeconds, Math.max(...finished.summary.longestByPlayer.map(item => item.timeTakenSeconds)));
+  assert.equal(guestFinished.review[1].result, 'skipped');
+  assert.equal(guestFinished.review[2].result, 'unanswered');
+  assert.ok(guestFinished.review[2].timeTakenSeconds > 0);
+  assert.equal(guestFinished.summary.yourBestStreak, 0);
+  assert.equal(finished.summary.yourBestStreak, 2);
+  assert.equal(finished.summary.roomBestStreak, 2);
+  assert.ok([0, 1].includes(finished.summary.questionStats.slowest.index));
+  assert.equal(finished.summary.questionStats.slowest.players, 2);
+  assert.equal(finished.summary.questionStats.mostMissed, null);
   assert.equal((await get(path)).review, null);
   assert.ok(finished.summary.yourAverageSecondsPerCorrect >= 0);
   assert.equal((await get(path)).summary.yourAverageSecondsPerCorrect, null);
-  assert.equal((await get(path)).summary.yourLongestQuestion, null);
+  assert.equal((await get(path)).summary.yourBestStreak, null);
 });
 
 test('host-only rooms keep the host in control without counting them as a player', async () => {
@@ -188,6 +202,45 @@ test('a base-only room accepts a converted answer through the game API', async (
   await post(`${path}/close`, { token: host.token });
 });
 
+test('regex-only rounds score selected spans once and reveal matches in review', async () => {
+  const host = await post('/api/rooms', { name: 'Regex host', capacity: 2, duration: 30 }, 201);
+  const path = `/api/rooms/${host.code}`;
+  await post(`${path}/settings`, { token: host.token, name: 'Regex practice', capacity: 2, duration: 30, public: false, settings: {
+    arithmetic: { operations: [], difficulty: 'easy' },
+    trig: { functions: [], difficulty: 'easy' },
+    regex: { enabled: true, difficulty: 'hard' },
+  } });
+  await post(`${path}/start`, { token: host.token });
+  const ready = await get(`${path}?token=${host.token}`);
+  const realNow = Date.now;
+  try {
+    Date.now = () => ready.startsAt + 1000;
+    const first = (await get(`${path}?token=${host.token}`)).question;
+    assert.equal(first.topic, 'regex');
+    assert.equal(first.answer, undefined);
+    assert.equal(first.explanation, undefined);
+    assert.equal((await get(path)).question, null);
+    await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, spans: [[-1, 3]] }, 400);
+    await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, spans: [[0, 3], [2, 5]] }, 400);
+    const correct = [...first.text.matchAll(new RegExp(first.pattern, 'g'))].map(match => [match.index, match.index + match[0].length]);
+    assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, spans: correct }), { correct: true });
+    assert.equal((await get(`${path}?token=${host.token}`)).you.score, 1);
+    await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 0, spans: correct }, 409);
+    assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: ready.roundId, index: 1, spans: [] }), { correct: false });
+    assert.equal((await get(`${path}?token=${host.token}`)).question.index, 2);
+    Date.now = () => ready.endsAt + 1;
+    const finished = await get(`${path}?token=${host.token}`);
+    assert.equal(finished.review[0].result, 'correct');
+    assert.deepEqual(finished.review[0].selected, correct);
+    assert.deepEqual(finished.review[0].correctAnswer, correct);
+    assert.ok(finished.review[0].explanation.length > 20);
+    assert.equal(finished.review[1].result, 'incorrect');
+    assert.deepEqual(finished.review[1].selected, []);
+    assert.equal((await get(path)).review, null);
+  } finally { Date.now = realNow; }
+  await post(`${path}/close`, { token: host.token });
+});
+
 test('trig MCQ choices are shared and one wrong choice skips without scoring', async () => {
   const host = await post('/api/rooms', { name: 'MCQ host', capacity: 2, duration: 30 }, 201);
   const path = `/api/rooms/${host.code}`;
@@ -215,12 +268,16 @@ test('trig MCQ choices are shared and one wrong choice skips without scoring', a
   assert.deepEqual(await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, choice: wrongIndex }), { correct: false, skipped: true });
   const skipped = await get(`${path}?token=${host.token}`);
   assert.equal(skipped.you.score, 0);
+  assert.equal(skipped.you.streak, 0);
+  assert.equal(skipped.you.skipsRemaining, 2);
   assert.equal(skipped.question.index, 1);
   await post(`${path}/answer`, { token: host.token, roundId: a.roundId, index: 0, choice: correctIndex }, 409);
   assert.deepEqual(await post(`${path}/answer`, { token: guest.token, roundId: b.roundId, index: 0, choice: correctIndex }), { correct: true, skipped: false });
   assert.equal((await get(`${path}?token=${guest.token}`)).you.score, 1);
-  await post(`${path}/skip`, { token: guest.token, roundId: b.roundId, index: 1 }, 404);
-  assert.equal((await get(`${path}?token=${guest.token}`)).question.index, 1);
+  assert.equal((await get(`${path}?token=${guest.token}`)).you.streak, 1);
+  assert.deepEqual(await post(`${path}/skip`, { token: guest.token, roundId: b.roundId, index: 1 }), { skipped: true, skipsRemaining: 1 });
+  assert.equal((await get(`${path}?token=${guest.token}`)).question.index, 2);
+  assert.equal((await get(`${path}?token=${guest.token}`)).you.streak, 0);
   sweepRooms(Date.now() + 31_000);
   const hostReview = (await get(`${path}?token=${host.token}`)).review;
   const guestReview = (await get(`${path}?token=${guest.token}`)).review;
@@ -230,11 +287,25 @@ test('trig MCQ choices are shared and one wrong choice skips without scoring', a
   assert.deepEqual(hostReview[0].choices, a.question.choices);
   assert.equal(guestReview[0].result, 'correct');
   assert.equal(guestReview[0].selected, correct);
-  assert.equal(guestReview[1].result, 'unanswered');
+  assert.equal(guestReview[1].result, 'skipped');
+  assert.equal(guestReview[1].selected, null);
+  const questionStats = (await get(`${path}?token=${host.token}`)).summary.questionStats;
+  assert.equal(questionStats.mostMissed.index, 0);
+  assert.equal(questionStats.mostMissed.missed, 1);
+  assert.equal(questionStats.mostMissed.attempts, 2);
+  assert.equal(questionStats.slowest.players, 2);
+  assert.equal((await get(`${path}?token=${guest.token}`)).summary.yourBestStreak, 1);
   assert.equal((await get(path)).review, null);
   await post(`${path}/start`, { token: host.token });
   assert.equal((await get(`${path}?token=${host.token}`)).review, null);
-  assert.equal((await get(`${path}?token=${guest.token}`)).summary.longestByPlayer, null);
+  const nextRound = await get(`${path}?token=${host.token}`);
+  const realNow = Date.now;
+  try {
+    Date.now = () => nextRound.startsAt + 1;
+    assert.notEqual((await get(`${path}?token=${host.token}`)).question.text, a.question.text);
+  } finally { Date.now = realNow; }
+  assert.equal((await get(`${path}?token=${guest.token}`)).you.skipsRemaining, 2);
+  assert.equal((await get(`${path}?token=${guest.token}`)).summary.questionStats, null);
   await post(`${path}/close`, { token: host.token });
 });
 
@@ -299,6 +370,11 @@ test('host can configure topics and end a room', async () => {
   assert.equal(configured.room.name, 'Trig practice');
   assert.equal(configured.room.duration, 60);
   assert.deepEqual(configured.settings.trig.functions, ['sin', 'cos']);
+  assert.equal(configured.settings.skipLimit, 2);
+  await post(`${path}/settings`, { ...payload, settings: { ...payload.settings, skipLimit: -1 } }, 400);
+  await post(`${path}/settings`, { ...payload, settings: { ...payload.settings, skipLimit: 11 } }, 400);
+  await post(`${path}/settings`, { ...payload, settings: { ...payload.settings, skipLimit: 0 } });
+  assert.equal((await get(`${path}?token=${host.token}`)).settings.skipLimit, 0);
   await post(`${path}/settings`, { ...payload, settings: {
     arithmetic: { operations: [], difficulty: 'medium' },
     trig: { functions: [], difficulty: 'easy' },

@@ -18,6 +18,7 @@ let rejoinDismissed = false;
 let phaseRefreshInFlight = false;
 let lastPhaseRefreshAt = 0;
 let navigationId = 0;
+let heroTypeTimer = null;
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const durations = [30, 60, 90, 120, 180, 300, 600];
@@ -49,7 +50,36 @@ function header() {
   return `<header class="topbar"><a class="brand" href="#"><span class="brand-mark">∑</span> Zetamac MP</a><div class="topbar-actions"><label class="theme-picker"><span>Theme</span><select aria-label="Theme" data-theme-select>${Object.entries({ light: 'Light', dark: 'Dark · Emerald', midnight: 'Midnight blue', violet: 'Violet', ocean: 'Ocean', sunset: 'Sunset' }).map(([value, label]) => `<option value="${value}" ${theme() === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div></header>`;
 }
 function homeHero() {
-  return `<section class="hero"><div class="eyebrow">ZETAMAC, MULTIPLAYER</div><h1 aria-label="Practice math and computer science.">Practice <span class="hero-topic-rotator" aria-hidden="true"><span>arithmetic</span><span>trigonometry</span><span>integrals</span><span>bases</span><span>regex</span></span></h1><p>Quick rounds with friends. Race through math and experimental CS at your own pace.</p></section>`;
+  return `<section class="hero"><div class="eyebrow">ZETAMAC, MULTIPLAYER</div><h1 aria-label="Practice math and computer science.">Practice <span class="hero-type-line" aria-hidden="true"><span class="hero-type-content"><span data-hero-typewriter>Arithmetic</span><span class="hero-type-cursor">|</span></span></span></h1><p>Quick rounds with friends. Race through math and experimental CS at your own pace.</p></section>`;
+}
+function stopHeroTypewriter() {
+  clearTimeout(heroTypeTimer);
+  heroTypeTimer = null;
+}
+function startHeroTypewriter() {
+  stopHeroTypewriter();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const features = ['Arithmetic', 'Trigonometry', 'Integrals', 'Bases', 'Regex'];
+  let featureIndex = 0;
+  let charIndex = features[0].length;
+  let deleting = true;
+  const tick = () => {
+    const text = document.querySelector('[data-hero-typewriter]');
+    if (!text) { stopHeroTypewriter(); return; }
+    charIndex += deleting ? -1 : 1;
+    text.textContent = features[featureIndex].slice(0, charIndex);
+    let delay = deleting ? 35 : 110;
+    if (deleting && charIndex === 0) {
+      deleting = false;
+      featureIndex = (featureIndex + 1) % features.length;
+      delay = 350;
+    } else if (!deleting && charIndex === features[featureIndex].length) {
+      deleting = true;
+      delay = 1200;
+    }
+    heroTypeTimer = setTimeout(tick, delay);
+  };
+  heroTypeTimer = setTimeout(tick, 1200);
 }
 function homeDetails() {
   return `<section class="topics-panel" aria-labelledby="topics-title"><div class="eyebrow">CHOOSE YOUR PRACTICE</div><h2 id="topics-title">Topics for every round</h2><div class="topics-grid"><div class="topic-card"><span>01 / ORIGINAL ZETAMAC</span><h3>Arithmetic</h3><p>Addition, subtraction, multiplication, and division with whole-number answers.</p></div><div class="topic-card"><span>02 / AP PRECALCULUS</span><h3>Trigonometry</h3><p>Unit-circle, inverse trig, and degree/radian conversions. Choose MCQ or typed answers.</p></div><div class="topic-card"><span>03 / AP CALCULUS</span><h3>Definite integrals</h3><p>Polynomials, substitution, parts, six trig power families, partial fractions, and error estimates.</p></div><div class="topic-card"><span>04 / NUMBER SYSTEMS</span><h3>Bases & modulo</h3><p>Convert between bases, calculate with base 2–16 digits, and practice quick remainders.</p></div><div class="topic-card cs-card"><span>05 / EXPERIMENTAL CS</span><h3>Regex matching</h3><p>Read a Python-style pattern and select every match in a short passage.</p></div></div></section><section class="about-panel" aria-labelledby="about-title"><div class="about-heading"><div class="eyebrow">ABOUT THE PROJECT</div><h2 id="about-title">Practice together</h2></div><p>Inspired by <a href="https://arithmetic.zetamac.com/"><u>Zetamac</u></a> and <a href="https://github.com/kevinqsu/ranked-zetamac"><u>Ranked Zetamac</u></a>, this project puts fast practice in a shared room, with math and experimental CS topics. The host picks topics and a timer; players follow live scores and review their answers afterward. Rooms are temporary and need no account.</p></section><section class="feedback-panel" aria-labelledby="feedback-title"><div><div class="eyebrow">HELP SHAPE THE GAME</div><h2 id="feedback-title">Ideas or bugs?</h2><p>Suggest a feature, report a problem, or tell us which questions need work.</p></div><a class="button secondary" href="https://docs.google.com/forms/d/e/1FAIpQLSe0Oh3o0cniLVN_28wEhq749ogHHlKnhXB6aex-Qp_I2hm2Cg/viewform" target="_blank" rel="noopener noreferrer">Provide feedback ↗</a></section>`;
@@ -59,6 +89,7 @@ function home() {
   if (stream) { stream.close(); stream = null; }
   app.innerHTML = `${header()}<main class="home-wrap">${homeHero()}<div class="home-grid"><section class="panel"><div class="panel-label">01 / START A GAME</div><h2>Create a room</h2><form id="create-form"><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Alex"></label><label>Room name<input name="roomName" maxlength="40" placeholder="Friday math club"></label><div class="form-row"><label>Round length<select name="duration">${[60, 90, 120, 180, 300, 600, 30].map(value => `<option value="${value}">${durationLabel(value)}</option>`).join('')}</select></label><label>Player limit<select name="capacity"><option value="10">10 players</option><option value="5">5 players</option><option value="20">20 players</option><option value="30">30 players</option></select></label></div><label class="checkline"><input type="checkbox" name="public"> Show in public rooms</label><label class="checkline"><input type="checkbox" name="hostOnly"> Host only — manage and project the game without playing</label><button class="button primary" type="submit">Create room <span>→</span></button></form></section><section class="panel"><div class="panel-label">02 / JOIN THE FUN</div><h2>Join a room</h2><form id="join-form"><label>Room code<input name="code" maxlength="6" required placeholder="ABC123" autocapitalize="characters" class="code-input"></label><label>Your name<input name="name" maxlength="24" minlength="2" required autocomplete="nickname" placeholder="e.g. Sam"></label><button class="button secondary" type="submit">Join room <span>→</span></button></form><div class="public-rooms"><div class="section-title">Open to join</div><div id="public-list" class="muted">Loading rooms…</div><div class="section-title watch-title" id="watch-title" hidden>Watch public rooms</div><div id="watch-list" class="muted" hidden></div></div></section></div>${homeDetails()}</main>${toast()}`;
   app.insertAdjacentHTML('beforeend', '<div id="rejoin-root"></div>');
+  startHeroTypewriter();
   loadPublicRooms();
   loadRejoin();
 }
@@ -572,6 +603,7 @@ async function refreshPhase() {
 }
 async function navigate() {
   const navigation = ++navigationId;
+  stopHeroTypewriter();
   if (stream) { stream.close(); stream = null; }
   state = null; notice = '';
   const match = location.hash.match(/^#(room|spectate)\/([A-Za-z2-9]{6})$/);

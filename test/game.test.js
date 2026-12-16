@@ -66,6 +66,62 @@ test('custom arithmetic ranges are validated and used for every operation', () =
   assert.equal(normalizeSettings({ ...base, arithmetic: { operations: ['addition'], difficulty: 'custom' } }), null);
 });
 
+test('fraction and decimal arithmetic use exact generated values and short typed answers', () => {
+  const empty = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } };
+  for (const topic of ['fractions', 'decimals']) {
+    assert.equal(normalizeSettings({ ...empty, [topic]: { types: ['power'], difficulty: 'easy' } }), null);
+    assert.equal(normalizeSettings({ ...empty, [topic]: { types: ['addition'], difficulty: 'extreme' } }), null);
+    for (const difficulty of ['easy', 'medium', 'hard']) {
+      for (const type of ['addition', 'subtraction', 'multiplication', 'division']) {
+        const settings = normalizeSettings({ ...empty, [topic]: { types: [type], difficulty } });
+        assert.ok(settings);
+        for (let i = 0; i < 40; i++) {
+          const question = makeQuestion(settings);
+          assert.equal(question.topic, topic);
+          const { left, right } = question.math;
+          const a = Array.isArray(left) ? left[0] / left[1] : Number(left);
+          const b = Array.isArray(right) ? right[0] / right[1] : Number(right);
+          const expected = type === 'addition' ? a + b : type === 'subtraction' ? a - b : type === 'multiplication' ? a * b : a / b;
+          assert.ok(Math.abs(question.answer - expected) < 1e-9, question.text);
+          assert.ok(answerMatches(question.answerLabel, question.answer, topic), question.text);
+          assert.equal(publicQuestion(question, 0).answer, undefined);
+        }
+      }
+    }
+  }
+  assert.equal(answerMatches('2/4', .5, 'fractions'), true);
+  assert.equal(answerMatches('1/2+1/2', 1, 'fractions'), false);
+  assert.equal(answerMatches('1+2', 3, 'decimals'), false);
+});
+
+test('differentiation questions have correct point derivatives', () => {
+  const empty = { arithmetic: { operations: [], difficulty: 'easy' }, trig: { functions: [], difficulty: 'easy' } };
+  assert.equal(normalizeSettings({ ...empty, differentiation: { types: ['implicit'], difficulty: 'easy' } }), null);
+  for (const difficulty of ['easy', 'medium', 'hard']) {
+    for (const type of ['polynomial', 'product', 'quotient', 'chain', 'trig', 'exponential', 'logarithm']) {
+      const settings = normalizeSettings({ ...empty, differentiation: { types: [type], difficulty } });
+      assert.ok(settings);
+      for (let i = 0; i < 30; i++) {
+        const question = makeQuestion(settings);
+        const m = question.math;
+        const point = m.point === 'π/2' ? Math.PI / 2 : m.point === 'π' ? Math.PI : Number(m.point);
+        const f = x => m.type === 'polynomial' ? m.a * x ** m.n + m.b * x + m.c
+          : m.type === 'product' ? (m.a * x + m.b) * (m.c * x + m.d)
+          : m.type === 'quotient' ? (m.a * x + m.b) / (m.c * x + m.d)
+          : m.type === 'chain' ? (m.a * x + m.b) ** m.n
+          : m.type === 'trig' ? m.amplitude * Math[m.fn](m.frequency * x)
+          : m.type === 'exponential' ? m.a * Math.exp(m.b * x) + m.c * x
+          : m.a * Math.log(m.b * x + m.c);
+        const numerical = (f(point + 1e-6) - f(point - 1e-6)) / 2e-6;
+        assert.ok(Math.abs(question.answer - numerical) < 1e-3, question.text);
+        assert.ok(Number.isInteger(question.answer));
+        assert.equal(answerMatches(String(question.answer), question.answer, 'differentiation'), true);
+        assert.equal(answerMatches(`${question.answer}+0`, question.answer, 'differentiation'), false);
+      }
+    }
+  }
+});
+
 test('safe expression parser accepts fractions, radicals, and pi', () => {
   assert.equal(parseAnswer(' 12 '), 12);
   assert.equal(parseAnswer('-2'), -2);

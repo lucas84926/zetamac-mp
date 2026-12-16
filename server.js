@@ -14,6 +14,8 @@ const READY_MS = 5000;
 const HOST_RECONNECT_GRACE_MS = Math.max(0, Number(process.env.HOST_RECONNECT_GRACE_MS ?? 20_000));
 const EMPTY_ROOM_GRACE_MS = 2 * 60_000;
 const ROOM_IDLE_MS = 15 * 60_000;
+const PRACTICE_IDLE_MS = 60 * 60_000;
+const MAX_PRACTICE_QUESTIONS = 500;
 const durations = new Set([30, 60, 90, 120, 180, 300, 600]);
 const assets = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -60,7 +62,7 @@ function cleanName(value) {
   return value.trim().replace(/\s+/g, ' ').slice(0, 24);
 }
 function roomInfo(room) {
-  return { code: room.code, name: room.name, status: room.status, players: room.players.size, capacity: room.capacity, duration: room.duration, public: room.public, hostOnly: room.hostOnly?.id === room.hostId };
+  return { code: room.code, name: room.name, status: room.status, players: room.players.size, capacity: room.capacity, duration: room.duration, public: room.public, practice: room.practice === true, untimed: room.untimed === true, hostOnly: room.hostOnly?.id === room.hostId };
 }
 function findPlayer(room, value) {
   return (room.hostOnly?.token === value ? room.hostOnly : null) ?? [...room.players.values()].find(player => player.token === value);
@@ -183,22 +185,30 @@ function finish(room) {
   clearTimeout(room.timer);
   broadcast(room);
 }
+function finishPracticeAtLimit(room, player, now) {
+  if (!room.practice || player.index < MAX_PRACTICE_QUESTIONS) return false;
+  room.game.endsAt = now;
+  finish(room);
+  return true;
+}
 function beginRound(room) {
   if (room.status !== 'ready') return;
   room.status = 'playing';
   room.lastActivity = Date.now();
-  room.timer = setTimeout(() => finish(room), Math.max(0, room.game.endsAt - Date.now()));
-  room.timer.unref();
+  if (room.game.endsAt !== null) {
+    room.timer = setTimeout(() => finish(room), Math.max(0, room.game.endsAt - Date.now()));
+    room.timer.unref();
+  }
   broadcast(room);
 }
 function settleRound(room, now = Date.now()) {
-  if (room.status === 'ready' && now >= room.game.endsAt) {
+  if (room.status === 'ready' && room.game.endsAt !== null && now >= room.game.endsAt) {
     room.status = 'playing';
     finish(room);
     return;
   }
   if (room.status === 'ready' && now >= room.game.startsAt) beginRound(room);
-  if (room.status === 'playing' && now >= room.game.endsAt) finish(room);
+  if (room.status === 'playing' && room.game.endsAt !== null && now >= room.game.endsAt) finish(room);
 }
 function transferHost(room) {
   room.hostTransferTimer = null;
@@ -252,7 +262,7 @@ function validateName(room, name) {
 function startRound(room) {
   const startsAt = Date.now() + READY_MS;
   for (const p of room.players.values()) { p.score = 0; p.index = 0; p.streak = 0; p.bestStreak = 0; p.skipsUsed = 0; p.progress = [[0, 0]]; p.review = []; p.questionStartedAt = startsAt; }
-  room.game = { id: token().slice(0, 12), questions: [nextQuestion(room)], startsAt, endsAt: startsAt + room.duration * 1000 };
+  room.game = { id: token().slice(0, 12), questions: [nextQuestion(room)], startsAt, endsAt: room.untimed ? null : startsAt + room.duration * 1000 };
   room.status = 'ready';
   room.lastActivity = Date.now();
   room.timer = setTimeout(() => beginRound(room), READY_MS);
@@ -288,23 +298,30 @@ export async function route(req, res) {
     if (error) return fail(res, 400, error);
     const capacity = Number(data.capacity);
     const duration = Number(data.duration);
-    if (!Number.isInteger(capacity) || capacity < 2 || capacity > MAX_PLAYERS || !durations.has(duration)) return fail(res, 400, 'Invalid room settings.');
-    const room = { code: code(), name: typeof data.roomName === 'string' ? data.roomName.trim().slice(0, 40) || 'Math room' : 'Math room', public: data.public === true, capacity, duration, settings: structuredClone(defaultSettings), status: 'lobby', players: new Map(), hostOnly: null, spectators: new Set(), hostId: null, hostDisconnectedAt: Date.now(), hostTransferTimer: null, game: null, timer: null, lastActivity: Date.now(), emptySince: Date.now(), closeReason: null };
+    const practice = data.practice === true;
+    const untimed = practice && data.untimed === true;
+    if (!Number.isInteger(capacity) || capacity < (practice ? 1 : 2) || capacity > MAX_PLAYERS || !durations.has(duration) || practice && (capacity !== 1 || data.hostOnly === true || data.public === true)) return fail(res, 400, 'Invalid room settings.');
+    const room = { code: code(), name: typeof data.roomName === 'string' ? data.roomName.trim().slice(0, 40) || (practice ? 'Solo practice' : 'Math room') : practice ? 'Solo practice' : 'Math room', public: !practice && data.public === true, practice, untimed, capacity, duration, settings: structuredClone(defaultSettings), status: 'lobby', players: new Map(), hostOnly: null, spectators: new Set(), hostId: null, hostDisconnectedAt: Date.now(), hostTransferTimer: null, game: null, timer: null, lastActivity: Date.now(), emptySince: Date.now(), closeReason: null };
     const player = data.hostOnly === true ? Object.assign(newPlayer(name), { hostOnly: true }) : addPlayer(room, name);
     if (data.hostOnly === true) room.hostOnly = player;
     room.hostId = player.id;
     rooms.set(room.code, room);
     return json(res, 201, { code: room.code, token: player.token });
   }
-  const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|events|start|answer|skip|settings|close|leave))?$/);
+  const match = path.match(/^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|events|start|finish|answer|skip|settings|close|leave))?$/);
   if (!match) return fail(res, 404, 'Not found.');
   const room = rooms.get(match[1]);
   if (!room) return fail(res, 404, 'Room not found or expired.');
   settleRound(room);
   const action = match[2] ?? '';
   if (room.status === 'closed' && action) return fail(res, 410, 'This room has ended.');
-  if (req.method === 'GET' && !action) return json(res, 200, snapshot(room, findPlayer(room, url.searchParams.get('token'))));
+  if (req.method === 'GET' && !action) {
+    const player = findPlayer(room, url.searchParams.get('token'));
+    if (room.practice && !player) return fail(res, 403, 'This practice session is private.');
+    return json(res, 200, snapshot(room, player));
+  }
   if (req.method === 'POST' && action === 'join') {
+    if (room.practice) return fail(res, 403, 'This is an individual practice session.');
     if (room.status !== 'lobby') return fail(res, 409, 'This round has started. Watch as a spectator.');
     if (room.players.size >= room.capacity) return fail(res, 409, 'This room is full.');
     const data = await body(req);
@@ -317,6 +334,7 @@ export async function route(req, res) {
   }
   if (req.method === 'GET' && action === 'events') {
     const player = findPlayer(room, url.searchParams.get('token'));
+    if (room.practice && !player) return fail(res, 403, 'This practice session is private.');
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write(': connected\n\n');
     if (player) player.streams.add(res); else room.spectators.add(res);
@@ -333,7 +351,7 @@ export async function route(req, res) {
     });
     return;
   }
-  if (req.method === 'POST' && ['start', 'answer', 'skip', 'settings', 'close', 'leave'].includes(action)) {
+  if (req.method === 'POST' && ['start', 'finish', 'answer', 'skip', 'settings', 'close', 'leave'].includes(action)) {
     const data = await body(req);
     const player = findPlayer(room, data.token);
     if (!player) return fail(res, 403, 'Join this room first.');
@@ -375,12 +393,14 @@ export async function route(req, res) {
       if (room.status !== 'lobby' && room.status !== 'results') return fail(res, 409, 'Wait until the round ends.');
       const settings = normalizeSettings(data.settings);
       const capacity = Number(data.capacity), duration = Number(data.duration);
-      if (!settings || !Number.isInteger(capacity) || capacity < 2 || capacity < room.players.size || capacity > MAX_PLAYERS || !durations.has(duration) || typeof data.name !== 'string' || !data.name.trim() || typeof data.public !== 'boolean') return fail(res, 400, 'Check the settings and select at least one question type.');
+      const untimed = room.practice && data.untimed === true;
+      if (!settings || !Number.isInteger(capacity) || capacity < (room.practice ? 1 : 2) || capacity < room.players.size || capacity > MAX_PLAYERS || room.practice && (capacity !== 1 || data.public !== false) || !durations.has(duration) || typeof data.name !== 'string' || !data.name.trim() || typeof data.public !== 'boolean') return fail(res, 400, 'Check the settings and select at least one question type.');
       room.settings = settings;
       room.capacity = capacity;
       room.duration = duration;
+      room.untimed = untimed;
       room.name = data.name.trim().slice(0, 40);
-      room.public = data.public;
+      room.public = !room.practice && data.public;
       room.lastActivity = Date.now();
       broadcast(room);
       return json(res, 200, { ok: true });
@@ -392,9 +412,16 @@ export async function route(req, res) {
       startRound(room);
       return json(res, 200, { ok: true });
     }
+    if (action === 'finish') {
+      if (!room.practice || player.id !== room.hostId) return fail(res, 403, 'Only the practice player can finish this session.');
+      if (room.status !== 'playing') return fail(res, 409, 'Practice has not started or has already ended.');
+      room.game.endsAt = Date.now();
+      finish(room);
+      return json(res, 200, { ok: true });
+    }
     if (room.status !== 'playing') return fail(res, 409, room.status === 'ready' ? 'Wait for the countdown.' : 'This round is over.');
     if (player.hostOnly) return fail(res, 403, 'This host is watching the round, not playing.');
-    if (Date.now() >= room.game.endsAt) { finish(room); return fail(res, 409, 'Time is up.'); }
+    if (room.game.endsAt !== null && Date.now() >= room.game.endsAt) { finish(room); return fail(res, 409, 'Time is up.'); }
     if (data.roundId !== room.game.id || data.index !== player.index) return fail(res, 409, 'Question changed.');
     if (action === 'skip') {
       if (player.skipsUsed >= room.settings.skipLimit) return fail(res, 409, 'No skips left this round.');
@@ -404,6 +431,7 @@ export async function route(req, res) {
       player.streak = 0;
       player.index++;
       player.questionStartedAt = skippedAt;
+      if (finishPracticeAtLimit(room, player, skippedAt)) return json(res, 200, { skipped: true, skipsRemaining: room.settings.skipLimit - player.skipsUsed });
       if (!room.game.questions[player.index]) room.game.questions[player.index] = nextQuestion(room);
       room.lastActivity = skippedAt;
       broadcast(room);
@@ -418,7 +446,7 @@ export async function route(req, res) {
       ? data.choice === question.choiceIndex
       : answerMatches(data.answer, question.answer, question.topic);
     const answeredAt = Date.now();
-    const seconds = Math.max(0, Math.min(room.duration, (answeredAt - room.game.startsAt) / 1000));
+    const seconds = Math.max(0, room.untimed ? (answeredAt - room.game.startsAt) / 1000 : Math.min(room.duration, (answeredAt - room.game.startsAt) / 1000));
     const timeTakenSeconds = Math.max(0, (answeredAt - player.questionStartedAt) / 1000);
     if (correct) {
       player.score++;
@@ -432,6 +460,7 @@ export async function route(req, res) {
       player.review.push({ index: player.index, result: correct ? 'correct' : 'incorrect', choice: multipleChoice ? data.choice : undefined, spans: regex ? data.spans : undefined, answer: multipleChoice || regex ? undefined : data.answer.trim(), timeTakenSeconds });
       player.index++;
       player.questionStartedAt = answeredAt;
+      if (finishPracticeAtLimit(room, player, answeredAt)) return json(res, 200, { correct, ...(multipleChoice ? { skipped: !correct } : {}) });
       if (!room.game.questions[player.index]) room.game.questions[player.index] = nextQuestion(room);
     }
     room.lastActivity = answeredAt;
@@ -448,6 +477,14 @@ export function sweepRooms(now = Date.now()) {
   for (const room of rooms.values()) {
     if (room.status === 'closed') continue;
     settleRound(room, now);
+    if (room.practice && room.emptySince !== null && now - room.emptySince >= EMPTY_ROOM_GRACE_MS) {
+      closeRoom(room, 'Practice ended after you left.');
+      continue;
+    }
+    if (room.practice && now - room.lastActivity >= PRACTICE_IDLE_MS) {
+      closeRoom(room, 'Practice ended after an hour without answers.');
+      continue;
+    }
     if (room.status === 'ready' || room.status === 'playing') continue;
     if (room.emptySince !== null && now - room.emptySince >= EMPTY_ROOM_GRACE_MS) closeRoom(room, 'The room expired while everyone was away.');
     else if (now - room.lastActivity >= ROOM_IDLE_MS) closeRoom(room, 'The room expired after 15 minutes of inactivity.');

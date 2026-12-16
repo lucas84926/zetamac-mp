@@ -4,6 +4,9 @@ export const arithmeticOperations = ['addition', 'subtraction', 'multiplication'
 export const trigFunctions = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'asin', 'acos', 'atan', 'degreesToRadians', 'radiansToDegrees'];
 export const baseTypes = ['conversion', 'addition', 'subtraction', 'multiplication', 'division', 'modulo'];
 export const integrationTypes = ['constant', 'linear', 'quadratic', 'substitution', 'parts', 'trig', 'partialFractions', 'numeric', 'inverseTrig'];
+export const fractionTypes = ['addition', 'subtraction', 'multiplication', 'division'];
+export const decimalTypes = ['addition', 'subtraction', 'multiplication', 'division'];
+export const differentiationTypes = ['polynomial', 'product', 'quotient', 'chain', 'trig', 'exponential', 'logarithm'];
 export const regexDifficulties = ['easy', 'medium', 'hard'];
 export const difficulties = ['easy', 'medium', 'hard'];
 export const defaultCustomRanges = { addition: [2, 100], subtraction: [2, 100], multiplicationFirst: [2, 12], multiplicationSecond: [2, 100], divisionFirst: [2, 12], divisionSecond: [2, 100] };
@@ -13,6 +16,9 @@ export const defaultSettings = {
   trig: { functions: [], difficulty: 'easy', format: 'mcq', unit: 'radians' },
   bases: { types: [], difficulty: 'easy' },
   integration: { types: [], difficulty: 'easy' },
+  fractions: { types: [], difficulty: 'easy' },
+  decimals: { types: [], difficulty: 'easy' },
+  differentiation: { types: [], difficulty: 'easy' },
   regex: { enabled: false, difficulty: 'easy' },
 };
 
@@ -24,9 +30,12 @@ export function normalizeSettings(value) {
   const trig = value.trig;
   const bases = value.bases ?? { types: [], difficulty: 'easy' };
   const integration = value.integration ?? { types: [], difficulty: 'easy' };
+  const fractions = value.fractions ?? { types: [], difficulty: 'easy' };
+  const decimals = value.decimals ?? { types: [], difficulty: 'easy' };
+  const differentiation = value.differentiation ?? { types: [], difficulty: 'easy' };
   const regex = value.regex ?? { enabled: false, difficulty: 'easy' };
-  if (!arithmetic || !trig || !bases || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(bases.types) || !Array.isArray(integration.types)) return null;
-  if (![...difficulties, 'custom'].includes(arithmetic.difficulty) || !difficulties.includes(trig.difficulty) || !difficulties.includes(bases.difficulty) || !difficulties.includes(integration.difficulty)) return null;
+  if (!arithmetic || !trig || !bases || !Array.isArray(arithmetic.operations) || !Array.isArray(trig.functions) || !Array.isArray(bases.types) || !Array.isArray(integration.types) || !Array.isArray(fractions.types) || !Array.isArray(decimals.types) || !Array.isArray(differentiation.types)) return null;
+  if (![...difficulties, 'custom'].includes(arithmetic.difficulty) || ![trig, bases, integration, fractions, decimals, differentiation].every(group => difficulties.includes(group.difficulty))) return null;
   if (typeof regex.enabled !== 'boolean' || !regexDifficulties.includes(regex.difficulty)) return null;
   const format = trig.format ?? 'frq', unit = trig.unit ?? 'radians';
   if (!['frq', 'mcq'].includes(format) || !['radians', 'degrees'].includes(unit)) return null;
@@ -34,8 +43,11 @@ export function normalizeSettings(value) {
   const functions = [...new Set(trig.functions)];
   const baseTopics = [...new Set(bases.types)];
   const types = [...new Set(integration.types)];
-  if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || baseTopics.some(item => !baseTypes.includes(item)) || types.some(item => !integrationTypes.includes(item))) return null;
-  if (!operations.length && !functions.length && !baseTopics.length && !types.length && !regex.enabled) return null;
+  const fractionTopics = [...new Set(fractions.types)];
+  const decimalTopics = [...new Set(decimals.types)];
+  const derivativeTopics = [...new Set(differentiation.types)];
+  if (operations.some(item => !arithmeticOperations.includes(item)) || functions.some(item => !trigFunctions.includes(item)) || baseTopics.some(item => !baseTypes.includes(item)) || types.some(item => !integrationTypes.includes(item)) || fractionTopics.some(item => !fractionTypes.includes(item)) || decimalTopics.some(item => !decimalTypes.includes(item)) || derivativeTopics.some(item => !differentiationTypes.includes(item))) return null;
+  if (!operations.length && !functions.length && !baseTopics.length && !types.length && !fractionTopics.length && !decimalTopics.length && !derivativeTopics.length && !regex.enabled) return null;
   if (arithmetic.difficulty === 'custom' && !arithmetic.customRanges) return null;
   const customRanges = arithmetic.customRanges ?? defaultCustomRanges;
   if (!customRanges || typeof customRanges !== 'object' || Array.isArray(customRanges)) return null;
@@ -46,7 +58,7 @@ export function normalizeSettings(value) {
     const minimum = name === 'addition' || name === 'subtraction' ? 0 : 1;
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isInteger) || pair[0] < minimum || pair[1] > 10000 || pair[0] > pair[1]) return null;
   }
-  return { skipLimit, arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, bases: { types: baseTopics, difficulty: bases.difficulty }, integration: { types, difficulty: integration.difficulty }, regex: { enabled: regex.enabled, difficulty: regex.difficulty } };
+  return { skipLimit, arithmetic: { operations, difficulty: arithmetic.difficulty, customRanges: structuredClone(customRanges) }, trig: { functions, difficulty: trig.difficulty, format, unit }, bases: { types: baseTopics, difficulty: bases.difficulty }, integration: { types, difficulty: integration.difficulty }, fractions: { types: fractionTopics, difficulty: fractions.difficulty }, decimals: { types: decimalTopics, difficulty: decimals.difficulty }, differentiation: { types: derivativeTopics, difficulty: differentiation.difficulty }, regex: { enabled: regex.enabled, difficulty: regex.difficulty } };
 }
 
 const ranges = {
@@ -74,6 +86,122 @@ function arithmeticQuestion(operation, arithmetic) {
     symbol = '÷';
   }
   return { text: `${a} ${symbol} ${b}`, answer, topic: 'arithmetic' };
+}
+
+const gcd = (a, b) => b ? gcd(b, a % b) : Math.abs(a);
+const reducedFraction = (numerator, denominator) => {
+  const divisor = gcd(numerator, denominator);
+  return [numerator / divisor, denominator / divisor];
+};
+const fractionLabel = ([numerator, denominator]) => denominator === 1 ? String(numerator) : `${numerator}/${denominator}`;
+function fractionQuestion(operation, difficulty) {
+  const level = difficulties.indexOf(difficulty);
+  const maxDenominator = [6, 9, 12][level];
+  const makeOperand = () => {
+    const denominator = randomInt(2, maxDenominator + 1);
+    const numerator = randomInt(1, (level ? denominator + level * 2 : denominator - 1) + 1);
+    return reducedFraction(level === 2 && randomInt(4) === 0 ? -numerator : numerator, denominator);
+  };
+  let left = makeOperand(), right = makeOperand();
+  let [a, b] = left, [c, d] = right;
+  if (operation === 'subtraction' && level === 0 && a / b < c / d) {
+    [left, right] = [right, left];
+    [[a, b], [c, d]] = [left, right];
+  }
+  const symbol = { addition: '+', subtraction: '−', multiplication: '×', division: '÷' }[operation];
+  const numerator = operation === 'addition' ? a * d + c * b : operation === 'subtraction' ? a * d - c * b : operation === 'multiplication' ? a * c : a * d;
+  const denominator = operation === 'addition' || operation === 'subtraction' ? b * d : operation === 'multiplication' ? b * d : b * c;
+  const sign = Math.sign(denominator);
+  const result = reducedFraction(numerator * sign, denominator * sign);
+  return { text: `${fractionLabel(left)} ${symbol} ${fractionLabel(right)}`, math: { left, right, symbol }, answer: result[0] / result[1], answerLabel: fractionLabel(result), topic: 'fractions' };
+}
+
+const decimalLabel = (ticks, places) => {
+  const scale = 10 ** places;
+  const sign = ticks < 0 ? '−' : '';
+  const whole = Math.floor(Math.abs(ticks) / scale);
+  const decimal = String(Math.abs(ticks) % scale).padStart(places, '0').replace(/0+$/, '');
+  return `${sign}${whole}${decimal ? `.${decimal}` : ''}`;
+};
+function decimalQuestion(operation, difficulty) {
+  const level = difficulties.indexOf(difficulty);
+  const places = operation === 'multiplication' || operation === 'division' ? level === 0 ? 1 : 2 : level + 1;
+  const scale = 10 ** places;
+  const symbol = { addition: '+', subtraction: '−', multiplication: '×', division: '÷' }[operation];
+  let left, right, answerTicks, answerPlaces;
+  if (operation === 'division') {
+    const quotientTicks = randomInt(2, [41, 121, 251][level]);
+    const divisorTicks = randomInt(2, [10, 21, 31][level]);
+    left = decimalLabel(quotientTicks * divisorTicks, places + 1);
+    right = decimalLabel(divisorTicks, 1);
+    answerTicks = quotientTicks;
+    answerPlaces = places;
+  } else {
+    let a = randomInt(1, [91, 501, 2001][level]);
+    let b = randomInt(1, [91, 501, 2001][level]);
+    if (operation === 'multiplication') { a = randomInt(1, [41, 201, 501][level]); b = randomInt(1, [41, 201, 501][level]); }
+    if (operation === 'subtraction' && level === 0 && a < b) [a, b] = [b, a];
+    left = decimalLabel(a, places);
+    right = decimalLabel(b, places);
+    answerTicks = operation === 'addition' ? a + b : operation === 'subtraction' ? a - b : a * b;
+    answerPlaces = operation === 'multiplication' ? places * 2 : places;
+  }
+  const answerLabel = decimalLabel(answerTicks, answerPlaces);
+  return { text: `${left} ${symbol} ${right}`, math: { left, right, symbol }, answer: answerTicks / 10 ** answerPlaces, answerLabel, topic: 'decimals' };
+}
+
+function differentiationQuestion(type, difficulty) {
+  const level = difficulties.indexOf(difficulty);
+  const point = level === 0 ? randomInt(0, 3) : randomInt(-2, 4);
+  const coefficient = value => value === 1 ? '' : String(value);
+  const linearText = (slope, intercept) => `${coefficient(slope)}x ${intercept < 0 ? '−' : '+'} ${Math.abs(intercept)}`;
+  let math, answer, expression;
+  if (type === 'polynomial') {
+    const a = randomInt(1, level + 4), n = level + 2, b = randomInt(1, level + 5), c = randomInt(0, 7);
+    math = { type, a, n, b, c, point };
+    expression = `${coefficient(a)}x^${n} + ${coefficient(b)}x + ${c}`;
+    answer = a * n * point ** (n - 1) + b;
+  } else if (type === 'product') {
+    const a = randomInt(1, level + 3), b = randomInt(1, 5), c = randomInt(1, level + 3), d = randomInt(1, 5);
+    math = { type, a, b, c, d, point };
+    expression = `(${linearText(a, b)})(${linearText(c, d)})`;
+    answer = a * (c * point + d) + c * (a * point + b);
+  } else if (type === 'quotient') {
+    const a = randomInt(1, level + 4), c = randomInt(1, level + 3), q = randomInt(1, 5);
+    const b = q - a * point, d = 1 - c * point;
+    math = { type, a, b, c, d, point };
+    expression = `(${linearText(a, b)})/(${linearText(c, d)})`;
+    answer = a - q * c;
+  } else if (type === 'chain') {
+    const a = randomInt(1, level + 3), inner = randomInt(1, 4), n = level === 0 ? 2 : randomInt(2, level + 4);
+    const b = inner - a * point;
+    math = { type, a, b, n, point };
+    expression = `(${linearText(a, b)})^${n}`;
+    answer = n * a * inner ** (n - 1);
+  } else if (type === 'trig') {
+    const fn = randomInt(2) ? 'sin' : 'cos';
+    const frequency = fn === 'cos' ? 2 * randomInt(0, level + 2) + 1 : randomInt(1, level + 3);
+    const amplitude = randomInt(1, level + 5);
+    const candidates = level === 0 ? ['0', 'π/2'] : ['0', 'π/2', 'π'];
+    const valid = candidates.filter(value => Math.abs(fn === 'sin' ? Math.cos(frequency * (value === '0' ? 0 : value === 'π' ? Math.PI : Math.PI / 2)) : Math.sin(frequency * (value === '0' ? 0 : value === 'π' ? Math.PI : Math.PI / 2))) > .5);
+    const at = valid[randomInt(valid.length)];
+    const angle = at === '0' ? 0 : at === 'π' ? Math.PI : Math.PI / 2;
+    math = { type, fn, frequency, amplitude, point: at };
+    expression = `${coefficient(amplitude)}${fn}(${coefficient(frequency)}x)`;
+    answer = Math.round((fn === 'sin' ? Math.cos(frequency * angle) : -Math.sin(frequency * angle)) * amplitude * frequency);
+  } else if (type === 'exponential') {
+    const a = randomInt(1, level + 5), b = randomInt(1, level + 4), c = randomInt(1, level + 4);
+    math = { type, a, b, c, point: 0 };
+    expression = `${coefficient(a)}e^(${coefficient(b)}x) + ${coefficient(c)}x`;
+    answer = a * b + c;
+  } else {
+    const b = randomInt(1, level + 3), inside = randomInt(1, level + 2), a = inside * randomInt(1, level + 5);
+    const c = inside - b * point;
+    math = { type, a, b, c, point };
+    expression = `${coefficient(a)}ln(${linearText(b, c)})`;
+    answer = a * b / inside;
+  }
+  return { text: `f(x) = ${expression}; find f′(${math.point})`, math, answer, topic: 'differentiation' };
 }
 
 const angles = {
@@ -419,10 +547,20 @@ export function makeQuestion(settings = defaultSettings) {
     ...settings.trig.functions.map(fn => ['trig', fn]),
     ...(settings.bases?.types ?? []).map(type => ['bases', type]),
     ...(settings.integration?.types ?? []).map(type => ['integration', type]),
+    ...(settings.fractions?.types ?? []).map(type => ['fractions', type]),
+    ...(settings.decimals?.types ?? []).map(type => ['decimals', type]),
+    ...(settings.differentiation?.types ?? []).map(type => ['differentiation', type]),
     ...(settings.regex?.enabled ? [['regex', 'matches']] : []),
   ];
   const [topic, type] = choices[randomInt(choices.length)];
-  return topic === 'regex' ? regexQuestion(settings.regex.difficulty) : topic === 'trig' ? trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit) : topic === 'bases' ? baseQuestion(type, settings.bases.difficulty) : topic === 'integration' ? integrationQuestion(type, settings.integration.difficulty) : arithmeticQuestion(type, settings.arithmetic);
+  if (topic === 'regex') return regexQuestion(settings.regex.difficulty);
+  if (topic === 'trig') return trigQuestion(type, settings.trig.difficulty, settings.trig.format, settings.trig.unit);
+  if (topic === 'bases') return baseQuestion(type, settings.bases.difficulty);
+  if (topic === 'integration') return integrationQuestion(type, settings.integration.difficulty);
+  if (topic === 'fractions') return fractionQuestion(type, settings.fractions.difficulty);
+  if (topic === 'decimals') return decimalQuestion(type, settings.decimals.difficulty);
+  if (topic === 'differentiation') return differentiationQuestion(type, settings.differentiation.difficulty);
+  return arithmeticQuestion(type, settings.arithmetic);
 }
 
 const questionKey = question => `${question.topic}\u0000${question.pattern ?? ''}\u0000${question.text}`;
@@ -495,7 +633,16 @@ export function parseAnswer(value) {
 
 export function answerMatches(input, expected, topic = 'trig') {
   if (topic === 'bases') return typeof input === 'string' && /^[0-9a-f]+$/i.test(input.trim()) && input.trim().replace(/^0+(?=[0-9a-f])/i, '').toUpperCase() === expected;
-  const value = topic === 'arithmetic' || topic === 'integration'
+  if (topic === 'fractions' || topic === 'decimals') {
+    if (typeof input !== 'string' || input.length > 64) return false;
+    const source = input.trim().replaceAll('−', '-');
+    const valid = topic === 'fractions' ? /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:\/\d+)?$/ : /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+    if (!valid.test(source)) return false;
+    const [numerator, denominator = '1'] = source.split('/');
+    if (Number(denominator) === 0) return false;
+    return Math.abs(Number(numerator) / Number(denominator) - expected) <= 1e-5 * Math.max(1, Math.abs(expected));
+  }
+  const value = topic === 'arithmetic' || topic === 'integration' || topic === 'differentiation'
     ? typeof input === 'string' && /^-?\d{1,9}$/.test(input.trim()) ? Number(input.trim()) : null
     : parseAnswer(input);
   return value !== null && Math.abs(value - expected) <= 1e-5 * Math.max(1, Math.abs(expected));

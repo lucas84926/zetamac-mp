@@ -22,10 +22,13 @@ npm test
 
 - Guest names; private rooms by code or public rooms listed for joining and spectating.
 - Saved Light, Emerald Dark, Midnight Blue, Violet, Ocean, and Sunset themes and an SVG favicon. The home page links to a Google Form for feedback.
-- 2–30 players per room, with 30/60/90/120 second and 3/5/10 minute rounds.
+- Multiplayer rooms support 2–30 players, with 30/60/90/120 second and 3/5/10 minute rounds. Solo practice has one player.
 - Shared arithmetic question sequence, independent progress, server-checked answers and scores.
 - Live leaderboard and spectator view using server-sent events. A host-only room lets the creator manage and project the game without taking a player slot or answering questions.
 - Everyone in a room can see the host's selected topic groups and expand them to see exact types, difficulty, and trig format. A time bar tracks the five-second ready countdown and the remaining round time.
+- The long host settings screen has a topic index beside a compact leaderboard; topic buttons scroll to each settings group. On narrow screens, the index appears above the settings.
+- Solo practice starts from the home page as a private, single-player session. It can be timed or untimed, uses the same topic settings, and keeps question times and review. Untimed sessions show elapsed time and end when the player chooses Finish practice. Active practice expires after one hour without answers, or two minutes after the player disconnects.
+- Each player can turn on Focus mode during a round. It centers the question and answer controls, places the timer at the top and personal stats at the bottom, and hides room distractions on that player's screen.
 - The host-only room waits for a player before starting; if every player leaves, it returns to the lobby so others can join. The spectator view puts the progress graph beside a larger leaderboard.
 - Five-second ready countdown with the play layout visible before answers open.
 - Live progress graph with time on the horizontal axis and solved problems on the vertical axis; an enlarged recap appears after the round.
@@ -35,17 +38,21 @@ npm test
 - Results highlight the slowest question by average completed time and the most missed question by submitted-answer miss rate, when at least two players reached that question. Skips are excluded from the miss rate. Individual question times remain in private review.
 - Free-response answers are checked while typing; Enter remains optional. Trig can instead use four-choice MCQ with number-key shortcuts. One wrong MCQ choice advances without a point or using a personal skip; a brief overlay shows whether the choice was correct.
 - Experimental CS regex questions ask players to mark every whole match in a short passage. Drag across text or tap the first and last characters; each selected match is one continuous highlight with adjustable edge bars and a removable chip. One submission scores the whole question. Review shows the player's spans and the correct spans.
-- Host settings between rounds for duration, room visibility, personal skips, arithmetic, trig, number bases and modulo, and an Integration Bee of short definite integrals. Each topic has its own difficulty. Settings must be saved before the host returns to the lobby to start a round.
+- Host settings between rounds for duration, room visibility, personal skips, whole-number arithmetic, fractions, decimals, trig, number bases and modulo, differentiation, and an Integration Bee of short definite integrals. Each topic has its own difficulty. Settings must be saved before the host returns to the lobby to start a round.
 - Players can leave, and hosts can end a room at any time. Both actions ask for confirmation.
-- A saved room can be reopened from the home screen's Rejoin prompt. A host keeps control for 20 seconds after disconnecting; if they remain away, control passes to another connected player.
+- A saved room can be reopened from the home screen's Rejoin prompt or its inline Rejoin section, which remains after the prompt is dismissed. Both appear only for rooms that still recognize this browser's saved token. A host keeps control for 20 seconds after disconnecting; if they remain away, control passes to another connected player.
 - Rejoining or refreshing an overdue round returns results immediately, and the browser refreshes room state when its countdown reaches zero.
 - Rooms live in one Node process. Explicitly leaving removes a player's place. A room with no connected players expires after 2 minutes; a lobby or results screen with no activity expires after 15 minutes even if tabs stay connected. Ended rooms are removed after a brief display period.
 
-The maximum round length is 10 minutes. An untimed round is not offered because questions, answer history, and graph points are held in memory until the round ends. Reviews remain available only while the room exists and are replaced when the next round starts.
+The maximum timed round length is 10 minutes. Untimed play is available in solo practice, with a 500-question session limit to bound server memory. Reviews remain available only while the room or practice session exists and are replaced when the next round starts.
 
 The prototype uses Node's built-in HTTP server, plain browser JavaScript, and no database. It has not been packaged or validated on Director yet. A server restart clears all rooms. A returning player must use the same browser storage to reclaim their place.
 
 Arithmetic answers are whole numbers. Trig can use radians or degrees and includes conversions between common degree and radian angles. For free response, answers can use expressions such as `1/2`, `sqrt(2)/2`, `√3/2`, `pi/6`, `2pi/3`, and parentheses; decimal equivalents also work. Degree answers can be typed as `30` or `30°`. Undefined trig values are skipped. Inverse trig includes asin, acos, and atan with principal-value answers. The host chooses MCQ or free response for all trig questions in a round; new rooms default to MCQ. MCQ uses keys 1–4 or clicks; a wrong choice advances with no point.
+
+Fraction arithmetic covers addition, subtraction, multiplication, and division. Answers are shown in reduced form; players may type an equivalent fraction, integer, or decimal. Decimal arithmetic covers the same four operations with exact terminating answers. Both topics use short values that grow in precision or magnitude by difficulty. Typed answers are values rather than arithmetic expressions.
+
+Differentiation is a separate AP Calculus settings group. Questions ask for `f′(a)` so each answer is an integer. The selectable families are polynomials, product and quotient rules, chain rule, trig derivatives, exponentials, and logarithms. Difficulty changes powers, coefficients, and evaluation points.
 
 The number-systems topic includes base conversion, addition, subtraction, multiplication, and exact division in bases 2–16, plus decimal modulo questions. Easy uses bases 2, 8, and 10; medium adds 16; hard adds 3, 5, and 12. Operations use a nondecimal base. Type only the answer digits, using A–F for hexadecimal; letter case and leading zeroes are accepted.
 

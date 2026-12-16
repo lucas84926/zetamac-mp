@@ -35,6 +35,47 @@ function solve(text) {
   return sign === '+' ? a + b : sign === '−' ? a - b : sign === '×' ? a * b : a / b;
 }
 
+test('private solo practice supports untimed answers, question times, and manual results', async () => {
+  const session = await post('/api/rooms', { name: 'Solo', capacity: 1, duration: 30, practice: true, untimed: true }, 201);
+  const path = `/api/rooms/${session.code}`;
+  assert.equal((await call('GET', path)).status, 403);
+  await post(`${path}/join`, { name: 'Other' }, 403);
+  const initial = await get(`${path}?token=${session.token}`);
+  assert.equal(initial.room.practice, true);
+  assert.equal(initial.room.untimed, true);
+  assert.equal(initial.room.public, false);
+  await post(`${path}/start`, { token: session.token });
+  await post(`${path}/finish`, { token: session.token }, 409);
+  await new Promise(resolve => setTimeout(resolve, 5100));
+  const live = await get(`${path}?token=${session.token}`);
+  assert.equal(live.room.status, 'playing');
+  assert.equal(live.endsAt, null);
+  await post(`${path}/answer`, { token: session.token, roundId: live.roundId, index: live.question.index, answer: String(solve(live.question.text)) });
+  await post(`${path}/finish`, { token: session.token });
+  const finished = await get(`${path}?token=${session.token}`);
+  assert.equal(finished.room.status, 'results');
+  assert.equal(finished.you.score, 1);
+  assert.equal(finished.review[0].result, 'correct');
+  assert.ok(finished.review[0].timeTakenSeconds >= 0);
+  assert.ok(finished.endsAt >= finished.startsAt);
+  await post(`${path}/finish`, { token: session.token }, 409);
+});
+
+test('timed solo practice can switch timer modes in settings', async () => {
+  const session = await post('/api/rooms', { name: 'Solo', capacity: 1, duration: 60, practice: true, untimed: false }, 201);
+  const path = `/api/rooms/${session.code}`;
+  const original = await get(`${path}?token=${session.token}`);
+  assert.equal(original.room.untimed, false);
+  await post(`${path}/settings`, { token: session.token, name: 'Solo practice', capacity: 1, duration: 60, public: false, untimed: true, settings: original.settings });
+  assert.equal((await get(`${path}?token=${session.token}`)).room.untimed, true);
+  await post(`${path}/settings`, { token: session.token, name: 'Solo practice', capacity: 1, duration: 60, public: false, untimed: false, settings: original.settings });
+  await post(`${path}/start`, { token: session.token });
+  const ready = await get(`${path}?token=${session.token}`);
+  assert.equal(ready.room.untimed, false);
+  assert.equal(ready.endsAt - ready.startsAt, 60_000);
+  assert.equal((await get('/api/rooms')).some(room => room.code === session.code), false);
+});
+
 async function events(path) {
   const req = Readable.from([]);
   req.method = 'GET';
@@ -381,6 +422,17 @@ test('host can configure topics and end a room', async () => {
     integration: { types: ['constant', 'linear', 'quadratic'], difficulty: 'hard' },
   } });
   assert.deepEqual((await get(`${path}?token=${host.token}`)).settings.integration, { types: ['constant', 'linear', 'quadratic'], difficulty: 'hard' });
+  await post(`${path}/settings`, { ...payload, settings: {
+    arithmetic: { operations: [], difficulty: 'easy' },
+    trig: { functions: [], difficulty: 'easy' },
+    fractions: { types: ['addition'], difficulty: 'medium' },
+    decimals: { types: ['division'], difficulty: 'hard' },
+    differentiation: { types: ['chain', 'trig'], difficulty: 'hard' },
+  } });
+  const newTopics = (await get(`${path}?token=${host.token}`)).settings;
+  assert.deepEqual(newTopics.fractions, { types: ['addition'], difficulty: 'medium' });
+  assert.deepEqual(newTopics.decimals, { types: ['division'], difficulty: 'hard' });
+  assert.deepEqual(newTopics.differentiation, { types: ['chain', 'trig'], difficulty: 'hard' });
   for (const duration of [180, 300, 600]) {
     await post(`${path}/settings`, { ...payload, duration });
     assert.equal((await get(`${path}?token=${host.token}`)).room.duration, duration);

@@ -21,7 +21,7 @@ npm test
 ## Current prototype
 
 - Guest names; private rooms by code or public rooms listed for joining and spectating.
-- Saved Light, Emerald Dark, Midnight Blue, Violet, Ocean, and Sunset themes and an SVG favicon. The home page links to a Google Form for feedback.
+- Saved Forest, Emerald, Abyss, Violet, Ocean, and Sunset themes and an SVG favicon. The home page links to a Google Form for feedback.
 - Multiplayer rooms support 2–30 players, with 30/60/90/120 second and 3/5/10 minute rounds. Solo practice has one player.
 - Shared arithmetic question sequence, independent progress, server-checked answers and scores.
 - Live leaderboard and spectator view using server-sent events. A host-only room lets the creator manage and project the game without taking a player slot or answering questions.
@@ -47,6 +47,12 @@ npm test
 The maximum timed round length is 10 minutes. Untimed play is available in solo practice, with a 500-question session limit to bound server memory. Reviews remain available only while the room or practice session exists and are replaced when the next round starts.
 
 The prototype uses Node's built-in HTTP server, plain browser JavaScript, and no database. It has not been packaged or validated on Director yet. A server restart clears all rooms. A returning player must use the same browser storage to reclaim their place.
+
+### Basic analytics logs
+
+The Node process writes one `ANALYTICS ` JSON line when a round starts and one when it completes or is abandoned. These lines contain the UTC day/hour, solo or multiplayer mode, timed or untimed mode, selected topic groups, player count at start, and (at the end) aggregate answered/correct/incorrect/skipped counts with answered counts by topic. An abandoned round is one closed before results, including a host ending it, all players leaving, or a practice timeout. A normal timed ending and a solo practice Finish action count as completed. Answers from players who leave during a round remain in the aggregate totals.
+
+Analytics lines contain no names, room codes, tokens, IP addresses, answers, or question text. They count rounds rather than unique visitors or people. A process crash or restart cannot emit an abandonment line for rounds still active at that moment. History lasts only as long as the hosting platform retains process logs; set an appropriate log retention period there.
 
 Arithmetic answers are whole numbers. Trig can use radians or degrees and includes conversions between common degree and radian angles. For free response, answers can use expressions such as `1/2`, `sqrt(2)/2`, `√3/2`, `pi/6`, `2pi/3`, and parentheses; decimal equivalents also work. Degree answers can be typed as `30` or `30°`. Undefined trig values are skipped. Inverse trig includes asin, acos, and atan with principal-value answers. The host chooses MCQ or free response for all trig questions in a round; new rooms default to MCQ. MCQ uses keys 1–4 or clicks; a wrong choice advances with no point.
 

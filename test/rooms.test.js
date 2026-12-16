@@ -35,6 +35,45 @@ function solve(text) {
   return sign === '+' ? a + b : sign === '−' ? a - b : sign === '×' ? a * b : a / b;
 }
 
+test('analytics logs aggregate round events without player or room identifiers', async () => {
+  const lines = [];
+  const originalLog = console.log;
+  console.log = line => { if (String(line).startsWith('ANALYTICS ')) lines.push(String(line)); else originalLog(line); };
+  try {
+    const solo = await post('/api/rooms', { name: 'AnalyticsPrivatePlayer', capacity: 1, duration: 30, practice: true, untimed: true }, 201);
+    const soloPath = `/api/rooms/${solo.code}`;
+    await post(`${soloPath}/start`, { token: solo.token });
+    sweepRooms(Date.now() + 6_000);
+    const live = await get(`${soloPath}?token=${solo.token}`);
+    await post(`${soloPath}/answer`, { token: solo.token, roundId: live.roundId, index: live.question.index, answer: String(solve(live.question.text)) });
+    await post(`${soloPath}/finish`, { token: solo.token });
+
+    const group = await post('/api/rooms', { name: 'AnalyticsPrivateHost', capacity: 2, duration: 30 }, 201);
+    const groupPath = `/api/rooms/${group.code}`;
+    const guest = await post(`${groupPath}/join`, { name: 'AnalyticsPrivateGuest' }, 201);
+    await post(`${groupPath}/start`, { token: group.token });
+    sweepRooms(Date.now() + 6_000);
+    const guestRound = await get(`${groupPath}?token=${guest.token}`);
+    await post(`${groupPath}/answer`, { token: guest.token, roundId: guestRound.roundId, index: guestRound.question.index, answer: String(solve(guestRound.question.text)) });
+    await post(`${groupPath}/leave`, { token: guest.token });
+    await post(`${groupPath}/close`, { token: group.token });
+
+    const events = lines.map(line => JSON.parse(line.slice('ANALYTICS '.length)));
+    assert.deepEqual(events.map(item => item.event), ['round_started', 'round_completed', 'round_started', 'round_abandoned']);
+    assert.deepEqual(events[0].topics, ['arithmetic']);
+    assert.equal(events[1].questionsAnswered, 1);
+    assert.equal(events[1].correct, 1);
+    assert.deepEqual(events[1].answeredByTopic, { arithmetic: 1 });
+    assert.equal(events[1].reason, 'manual');
+    assert.equal(events[3].reason, 'host_ended');
+    assert.equal(events[3].playersStarted, 2);
+    assert.equal(events[3].playersRemaining, 1);
+    assert.equal(events[3].questionsAnswered, 1);
+    assert.deepEqual(events[3].answeredByTopic, { arithmetic: 1 });
+    for (const secret of [solo.token, solo.code, group.token, group.code, guest.token, 'AnalyticsPrivatePlayer', 'AnalyticsPrivateHost', 'AnalyticsPrivateGuest']) assert.equal(lines.join('\n').includes(secret), false);
+  } finally { console.log = originalLog; }
+});
+
 test('private solo practice supports untimed answers, question times, and manual results', async () => {
   const session = await post('/api/rooms', { name: 'Solo', capacity: 1, duration: 30, practice: true, untimed: true }, 201);
   const path = `/api/rooms/${session.code}`;

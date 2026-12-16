@@ -48,7 +48,7 @@ function setTheme(next) {
   document.querySelectorAll('.graph-legend i').forEach((icon, index) => { icon.style.background = graphColor(index); });
 }
 function header() {
-  return `<header class="topbar"><a class="brand" href="#"><span class="brand-mark">∑</span> Zetamac MP</a><div class="topbar-actions"><label class="theme-picker"><span>Theme</span><select aria-label="Theme" data-theme-select>${Object.entries({ light: 'Forest', ocean: 'Ocean', sunset: 'Sunset', dark: 'Emerald', midnight: 'Midnight blue', violet: 'Violet' }).map(([value, label]) => `<option value="${value}" ${theme() === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div></header>`;
+  return `<header class="topbar"><a class="brand" href="#"><span class="brand-mark">∑</span> Zetamac MP</a><div class="topbar-actions"><label class="theme-picker"><span>Theme</span><select aria-label="Theme" data-theme-select>${Object.entries({ light: 'Forest', ocean: 'Ocean', sunset: 'Sunset', dark: 'Emerald', midnight: 'Abyss', violet: 'Violet' }).map(([value, label]) => `<option value="${value}" ${theme() === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div></header>`;
 }
 function homeHero() {
   return `<section class="hero"><div class="eyebrow">ZETAMAC, MULTIPLAYER</div><h1 aria-label="Practice math and computer science.">Practice <span class="hero-type-line" aria-hidden="true"><span class="hero-type-content"><span data-hero-typewriter>Arithmetic</span><span class="hero-type-cursor">|</span></span></span></h1><p>Quick rounds with friends. Race through math and experimental CS at your own pace.</p></section>`;

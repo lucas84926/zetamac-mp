@@ -169,8 +169,57 @@ function hasConnectedPlayer(room) {
 function updatePresence(room) {
   room.emptySince = hasConnectedPlayer(room) ? null : room.emptySince ?? Date.now();
 }
-function closeRoom(room, reason) {
+function selectedAnalyticsTopics(settings) {
+  return [
+    ['arithmetic', settings.arithmetic.operations.length],
+    ['fractions', settings.fractions.types.length],
+    ['decimals', settings.decimals.types.length],
+    ['trig', settings.trig.functions.length],
+    ['bases', settings.bases.types.length],
+    ['differentiation', settings.differentiation.types.length],
+    ['integration', settings.integration.types.length],
+    ['regex', settings.regex.enabled ? 1 : 0],
+  ].filter(([, count]) => count).map(([topic]) => topic);
+}
+function emptyAnswerTotals() { return { answered: 0, correct: 0, incorrect: 0, skipped: 0, answeredByTopic: {} }; }
+function addPlayerAnswers(totals, questions, player) {
+  for (const record of player.review ?? []) {
+    if (record.result === 'skipped') { totals.skipped++; continue; }
+    if (record.result !== 'correct' && record.result !== 'incorrect') continue;
+    totals.answered++;
+    totals[record.result]++;
+    const topic = questions[record.index]?.topic;
+    if (topic) totals.answeredByTopic[topic] = (totals.answeredByTopic[topic] ?? 0) + 1;
+  }
+}
+function logRound(room, event, reason) {
+  const game = room.game;
+  if (!game?.analytics || event !== 'round_started' && game.analytics.ended) return;
+  const now = new Date();
+  const analytics = game.analytics;
+  const entry = {
+    type: 'analytics', version: 1, event,
+    dayUTC: now.toISOString().slice(0, 10), hourUTC: now.getUTCHours(),
+    mode: room.practice ? 'solo' : 'multiplayer', timer: room.untimed ? 'untimed' : 'timed',
+    topics: analytics.topics, playersStarted: analytics.playersStarted,
+  };
+  if (event !== 'round_started') {
+    analytics.ended = true;
+    const totals = structuredClone(analytics.departed);
+    for (const player of room.players.values()) addPlayerAnswers(totals, game.questions, player);
+    Object.assign(entry, {
+      reason, playersRemaining: room.players.size,
+      elapsedSeconds: Math.max(0, Math.round((Date.now() - game.startsAt) / 1000)),
+      questionsAnswered: totals.answered, correct: totals.correct,
+      incorrect: totals.incorrect, skipped: totals.skipped,
+      answeredByTopic: totals.answeredByTopic,
+    });
+  }
+  console.log(`ANALYTICS ${JSON.stringify(entry)}`);
+}
+function closeRoom(room, reason, analyticsReason = 'room_closed') {
   if (room.status === 'closed') return;
+  if (room.status === 'ready' || room.status === 'playing') logRound(room, 'round_abandoned', analyticsReason);
   room.status = 'closed';
   room.closeReason = reason;
   clearTimeout(room.timer);
@@ -178,8 +227,9 @@ function closeRoom(room, reason) {
   broadcast(room);
   setTimeout(() => { if (rooms.get(room.code) === room) rooms.delete(room.code); }, 60_000).unref();
 }
-function finish(room) {
+function finish(room, reason = 'timer') {
   if (room.status !== 'playing') return;
+  logRound(room, 'round_completed', reason);
   room.status = 'results';
   room.lastActivity = Date.now();
   clearTimeout(room.timer);
@@ -188,7 +238,7 @@ function finish(room) {
 function finishPracticeAtLimit(room, player, now) {
   if (!room.practice || player.index < MAX_PRACTICE_QUESTIONS) return false;
   room.game.endsAt = now;
-  finish(room);
+  finish(room, 'question_limit');
   return true;
 }
 function beginRound(room) {
@@ -262,11 +312,12 @@ function validateName(room, name) {
 function startRound(room) {
   const startsAt = Date.now() + READY_MS;
   for (const p of room.players.values()) { p.score = 0; p.index = 0; p.streak = 0; p.bestStreak = 0; p.skipsUsed = 0; p.progress = [[0, 0]]; p.review = []; p.questionStartedAt = startsAt; }
-  room.game = { id: token().slice(0, 12), questions: [nextQuestion(room)], startsAt, endsAt: room.untimed ? null : startsAt + room.duration * 1000 };
+  room.game = { id: token().slice(0, 12), questions: [nextQuestion(room)], startsAt, endsAt: room.untimed ? null : startsAt + room.duration * 1000, analytics: { topics: selectedAnalyticsTopics(room.settings), playersStarted: room.players.size, departed: emptyAnswerTotals(), ended: false } };
   room.status = 'ready';
   room.lastActivity = Date.now();
   room.timer = setTimeout(() => beginRound(room), READY_MS);
   room.timer.unref();
+  logRound(room, 'round_started');
   broadcast(room);
 }
 
@@ -357,6 +408,7 @@ export async function route(req, res) {
     if (!player) return fail(res, 403, 'Join this room first.');
     if (action === 'leave') {
       const wasHost = player.id === room.hostId;
+      if (!player.hostOnly && (room.status === 'ready' || room.status === 'playing')) addPlayerAnswers(room.game.analytics.departed, room.game.questions, player);
       for (const stream of player.streams) {
         send(stream, { type: 'removed' });
         stream.end?.();
@@ -375,19 +427,20 @@ export async function route(req, res) {
       }
       updatePresence(room);
       if (!room.players.size && room.hostOnly && room.status !== 'lobby') {
+        if (room.status === 'ready' || room.status === 'playing') logRound(room, 'round_abandoned', 'all_players_left');
         clearTimeout(room.timer);
         room.timer = null;
         room.game = null;
         room.status = 'lobby';
       }
-      if (!room.players.size && !room.hostOnly) closeRoom(room, 'Everyone left the room.');
+      if (!room.players.size && !room.hostOnly) closeRoom(room, 'Everyone left the room.', 'all_players_left');
       else { updateHost(room); broadcast(room); }
       return json(res, 200, { ok: true });
     }
     if (action === 'settings' || action === 'close') {
       if (player.id !== room.hostId) return fail(res, 403, 'Only the host can change the room.');
       if (action === 'close') {
-        closeRoom(room, 'The host ended the room.');
+        closeRoom(room, 'The host ended the room.', 'host_ended');
         return json(res, 200, { ok: true });
       }
       if (room.status !== 'lobby' && room.status !== 'results') return fail(res, 409, 'Wait until the round ends.');
@@ -416,7 +469,7 @@ export async function route(req, res) {
       if (!room.practice || player.id !== room.hostId) return fail(res, 403, 'Only the practice player can finish this session.');
       if (room.status !== 'playing') return fail(res, 409, 'Practice has not started or has already ended.');
       room.game.endsAt = Date.now();
-      finish(room);
+      finish(room, 'manual');
       return json(res, 200, { ok: true });
     }
     if (room.status !== 'playing') return fail(res, 409, room.status === 'ready' ? 'Wait for the countdown.' : 'This round is over.');
@@ -478,11 +531,11 @@ export function sweepRooms(now = Date.now()) {
     if (room.status === 'closed') continue;
     settleRound(room, now);
     if (room.practice && room.emptySince !== null && now - room.emptySince >= EMPTY_ROOM_GRACE_MS) {
-      closeRoom(room, 'Practice ended after you left.');
+      closeRoom(room, 'Practice ended after you left.', 'disconnected');
       continue;
     }
     if (room.practice && now - room.lastActivity >= PRACTICE_IDLE_MS) {
-      closeRoom(room, 'Practice ended after an hour without answers.');
+      closeRoom(room, 'Practice ended after an hour without answers.', 'idle');
       continue;
     }
     if (room.status === 'ready' || room.status === 'playing') continue;
